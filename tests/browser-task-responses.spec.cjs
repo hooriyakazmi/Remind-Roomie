@@ -163,6 +163,19 @@ test('completing a task updates the assigner’s Home bell and opening it marks 
   await expect(notifications).toContainText('Bob completed “Wash dishes”.');
 });
 
+test('clicking the task card body toggles completion and its avatar opens details', async ({ context, page }) => {
+  const backend = await taskBackend(context, { status: 'accepted' });
+  await openTaskPage(page);
+  const card = page.locator('#yourTasks .task-list-card');
+  await card.locator('.task-list-details strong').click();
+  await expect.poll(() => backend.task.status).toBe('completed');
+  await expect(card.locator('.task-completion-toggle')).toBeChecked();
+  await expect(page.locator('#taskDetailView')).toBeHidden();
+  await card.locator('.task-avatar-details').click();
+  await expect(page.locator('#taskDetailView')).toBeVisible();
+  expect(backend.task.status).toBe('completed');
+});
+
 test('a completed task can be deleted from Past Tasks after confirmation', async ({ context, page }) => {
   const backend = await taskBackend(context, { status: 'completed', completed: true, date: '2020-11-12', dueDate: '2020-11-12' });
   const roommate = await context.newPage();

@@ -68,6 +68,19 @@ document.addEventListener("DOMContentLoaded", async function () {
         return attribution;
     }
 
+    function appendAddAllButton(container) {
+        const button = document.createElement("button");
+        button.type = "button";
+        button.className = "assignee-add-all";
+        button.textContent = "Add all";
+        button.addEventListener("click", () => {
+            container.querySelectorAll('input[type="checkbox"]').forEach(input => {
+                input.checked = true;
+            });
+        });
+        container.append(button);
+    }
+
     function renderDetailRows(container, rows) {
         container.replaceChildren();
         rows.forEach(([icon, labelText, value]) => {
@@ -303,13 +316,175 @@ document.addEventListener("DOMContentLoaded", async function () {
             const reminders = document.getElementById("notificationReminders");
             const reminderList = document.getElementById("notificationReminderList");
             const pendingRead = new Set();
-            let notices = [];
+            const storagePrefix = `remindRoomieNotifications:${cloud.householdId}:${cloud.user.uid}`;
+            const noticesKey = `${storagePrefix}:items`;
+            const baselineKey = `${storagePrefix}:baseline`;
+            const storedBaseline = Number(window.localStorage.getItem(baselineKey));
+            const baseline = Number.isFinite(storedBaseline) && storedBaseline > 0 ? storedBaseline : Date.now();
+            if (!Number.isFinite(storedBaseline) || storedBaseline <= 0) {
+                window.localStorage.setItem(baselineKey, String(baseline));
+            }
+            const storedNotices = window.localStorage.getItem(noticesKey);
+            let localNotices = storedNotices ? JSON.parse(storedNotices) : [];
+            if (!Array.isArray(localNotices) || localNotices.some(notice =>
+                !notice || typeof notice.id !== "string" || typeof notice.read !== "boolean"
+            )) {
+                throw new Error("Saved notifications are invalid.");
+            }
+            let inboxNotices = [];
             let inboxLoaded = false;
             let inboxError = "";
+            const messageStops = new Map();
+            let chats = new Map();
+
+            function timestampOf(value) {
+                if (typeof value === "number") return value;
+                if (value instanceof Date) return value.getTime();
+                if (typeof value?.toMillis === "function") return value.toMillis();
+                if (typeof value?.toDate === "function") return value.toDate().getTime();
+                if (typeof value?.seconds === "number") {
+                    return value.seconds * 1000 + (value.nanoseconds || 0) / 1e6;
+                }
+                return 0;
+            }
+
+            function allNotices() {
+                return [...inboxNotices, ...localNotices].sort((first, second) =>
+                    timestampOf(second.createdAt) - timestampOf(first.createdAt)
+                );
+            }
+
+            function saveLocalNotices() {
+                window.localStorage.setItem(noticesKey, JSON.stringify(localNotices));
+            }
+
+            function observeItems(type, sourceId, items, signatureFor, createNotice) {
+                const seenKey = `${storagePrefix}:seen:${type}:${sourceId}`;
+                const stored = window.localStorage.getItem(seenKey);
+                const parsed = stored ? JSON.parse(stored) : {};
+                if (!parsed || typeof parsed !== "object" || Array.isArray(parsed)) {
+                    throw new Error("Saved notification history is invalid.");
+                }
+                const seen = new Map(Object.entries(parsed));
+                const incoming = [];
+                for (const item of items) {
+                    if (item?.id == null) continue;
+                    const id = String(item.id);
+                    const signature = String(signatureFor(item));
+                    const previous = seen.get(id);
+                    if (previous === signature) continue;
+                    seen.set(id, signature);
+                    if (previous === undefined && timestampOf(item.createdAt) <= baseline) continue;
+                    const notice = createNotice(item);
+                    if (notice) {
+                        incoming.push({
+                            ...notice,
+                            createdAt: timestampOf(item.createdAt) || Date.now(),
+                            read: false
+                        });
+                    }
+                }
+                window.localStorage.setItem(seenKey, JSON.stringify(Object.fromEntries(seen)));
+                if (!incoming.length) return;
+                const knownNoticeIds = new Set(localNotices.map(notice => notice.id));
+                localNotices.push(...incoming.filter(notice => !knownNoticeIds.has(notice.id)));
+                saveLocalNotices();
+                renderNotifications();
+                renderReminders();
+                markVisibleRead();
+            }
+
+            function assignedToMe(task) {
+                if (task.memberIds?.length) return task.memberIds.includes(cloud.user.uid);
+                const assignedNames = Array.isArray(task.assignedTo)
+                    ? task.assignedTo
+                    : String(task.assignedTo || "").split(",").map(name => name.trim());
+                return assignedNames.includes(householdData.user.name) || assignedNames.includes("Household");
+            }
+
+            function invitedToEvent(event) {
+                if (Array.isArray(event.attendees)) return event.attendees.some(isMe);
+                return event.scope !== "personal";
+            }
+
+            function observeTasks() {
+                observeItems("tasks", "household", cloud.tasks, task =>
+                    assignedToMe(task) ? "assigned" : "unassigned", task => {
+                    if (!assignedToMe(task)) return null;
+                    const sender = task.assignedById || task.assignedBy;
+                    if (isMe(sender)) return null;
+                    return {
+                        id: `task:${task.id}`,
+                        type: "task",
+                        senderId: memberFor(sender)?.id || sender,
+                        title: task.title || "a task"
+                    };
+                });
+            }
+
+            function observeEvents() {
+                observeItems("events", "household", cloud.events, event =>
+                    `${invitedToEvent(event)}:${isMe(event.createdBy || event.addedBy || event.owner)}`, event => {
+                    if (!invitedToEvent(event)) return null;
+                    const sender = event.createdBy || event.addedBy || event.owner;
+                    if (isMe(sender)) return null;
+                    return {
+                        id: `event:${event.id}`,
+                        type: "event",
+                        senderId: memberFor(sender)?.id || sender,
+                        title: event.title || "an event"
+                    };
+                });
+            }
+
+            function chatName(chatId) {
+                if (!chatId) return "Household chat";
+                const chat = chats.get(chatId);
+                if (!chat) return "a chat";
+                if (chat.type === "direct") {
+                    return chat.memberIds.filter(id => id !== cloud.user.uid)
+                        .map(id => memberFor(id)?.name || "Roommate").join(", ") || "Direct message";
+                }
+                return chat.name || "Group chat";
+            }
+
+            function observeMessages(chatId, messages) {
+                const sourceId = chatId || "household";
+                observeItems("messages", sourceId, messages, message => message.senderId || "", message => {
+                    if (message.senderId === cloud.user.uid) return null;
+                    return {
+                        id: `message:${sourceId}:${message.id}`,
+                        type: "message",
+                        senderId: message.senderId,
+                        chatName: chatName(chatId),
+                        text: message.text || ""
+                    };
+                });
+            }
+
+            function messageError(error) {
+                console.error("Could not load received message notifications.", error);
+                inboxError = "Could not load some notifications. Reload to try again.";
+                renderReminders();
+            }
+
+            function syncChatWatchers(items) {
+                chats = new Map(items.map(chat => [chat.id, chat]));
+                for (const [id, stop] of messageStops) {
+                    if (chats.has(id)) continue;
+                    stop();
+                    messageStops.delete(id);
+                }
+                for (const chat of items) {
+                    if (messageStops.has(chat.id)) continue;
+                    messageStops.set(chat.id, cloud.watchMessages(chat.id, 50,
+                        messages => observeMessages(chat.id, messages), messageError));
+                }
+            }
 
             function renderReminders() {
                 const assigned = sortTasksByDueDate(cloud.tasks.filter(task =>
-                    assignedToCurrentUser(task) && ["accepted", "requested"].includes(task.status)
+                    assignedToMe(task) && ["accepted", "requested"].includes(task.status)
                 ));
                 reminders.hidden = assigned.length === 0;
                 reminderList.replaceChildren(...assigned.map(task => {
@@ -324,11 +499,13 @@ document.addEventListener("DOMContentLoaded", async function () {
                     appendTaskOverdue(item, task);
                     return item;
                 }));
+                const notices = allNotices();
                 status.textContent = inboxError || (inboxLoaded ? "No notifications yet." : "Loading notifications…");
                 status.hidden = !inboxError && inboxLoaded && (assigned.length > 0 || notices.length > 0);
             }
 
             function renderNotifications() {
+                const notices = allNotices();
                 const unread = notices.filter(notice => !notice.read).length;
                 badge.textContent = unread;
                 badge.hidden = unread === 0;
@@ -337,10 +514,19 @@ document.addEventListener("DOMContentLoaded", async function () {
                     const row = document.createElement("li");
                     const text = document.createElement("p");
                     const name = memberFor(notice.senderId)?.name || "A household member";
-                    text.textContent = `${name} completed “${notice.title}”.`;
+                    if (notice.type === "task") {
+                        text.textContent = `${name} assigned you a task: “${notice.title}”.`;
+                    } else if (notice.type === "event") {
+                        text.textContent = `${name} invited you to an event: “${notice.title}”.`;
+                    } else if (notice.type === "message") {
+                        text.textContent = `${name} sent you a message${notice.chatName ? ` in ${notice.chatName}` : ""}: “${notice.text}”.`;
+                    } else {
+                        text.textContent = `${name} completed “${notice.title}”.`;
+                    }
                     row.append(text);
-                    const date = notice.createdAt?.toDate();
-                    if (date) {
+                    const createdAt = timestampOf(notice.createdAt);
+                    if (createdAt) {
+                        const date = new Date(createdAt);
                         const time = document.createElement("time");
                         time.dateTime = date.toISOString();
                         time.textContent = date.toLocaleString(undefined, { dateStyle: "medium", timeStyle: "short" });
@@ -352,7 +538,13 @@ document.addEventListener("DOMContentLoaded", async function () {
 
             async function markVisibleRead() {
                 if (!dialog.open) return;
-                const ids = notices.filter(notice => !notice.read && !pendingRead.has(notice.id)).map(notice => notice.id);
+                if (localNotices.some(notice => !notice.read)) {
+                    localNotices = localNotices.map(notice => notice.read ? notice : { ...notice, read: true });
+                    saveLocalNotices();
+                    renderNotifications();
+                    renderReminders();
+                }
+                const ids = inboxNotices.filter(notice => !notice.read && !pendingRead.has(notice.id)).map(notice => notice.id);
                 if (!ids.length) return;
                 ids.forEach(id => pendingRead.add(id));
                 try {
@@ -373,7 +565,7 @@ document.addEventListener("DOMContentLoaded", async function () {
             });
             bell.disabled = false;
             const unsubscribe = cloud.watchNotifications(50, items => {
-                notices = items;
+                inboxNotices = items;
                 inboxLoaded = true;
                 inboxError = "";
                 renderNotifications();
@@ -384,13 +576,32 @@ document.addEventListener("DOMContentLoaded", async function () {
                 inboxError = "Could not load completion notifications. Reload to try again.";
                 renderReminders();
             });
+            const stopHouseholdMessages = typeof cloud.watchMessages === "function"
+                ? cloud.watchMessages(null, 50, messages => observeMessages(null, messages), messageError)
+                : null;
+            const stopChats = typeof cloud.watchChats === "function"
+                ? cloud.watchChats(syncChatWatchers, messageError)
+                : null;
+            const onTasksUpdated = () => {
+                renderReminders();
+                observeTasks();
+            };
+            const onEventsUpdated = observeEvents;
+            window.addEventListener("roomie:tasks-updated", onTasksUpdated);
+            window.addEventListener("roomie:events-updated", onEventsUpdated);
+            if (cloud.tasksLoaded) observeTasks();
+            if (cloud.eventsLoaded) observeEvents();
             renderReminders();
-            window.addEventListener("roomie:tasks-updated", renderReminders);
             window.addEventListener("roomie:members-updated", renderNotifications);
             window.addEventListener("roomie:members-updated", renderReminders);
             cloud.stop.push(() => {
                 unsubscribe();
-                window.removeEventListener("roomie:tasks-updated", renderReminders);
+                stopHouseholdMessages?.();
+                stopChats?.();
+                messageStops.forEach(stop => stop());
+                messageStops.clear();
+                window.removeEventListener("roomie:tasks-updated", onTasksUpdated);
+                window.removeEventListener("roomie:events-updated", onEventsUpdated);
                 window.removeEventListener("roomie:members-updated", renderNotifications);
                 window.removeEventListener("roomie:members-updated", renderReminders);
             });
@@ -1137,10 +1348,10 @@ document.addEventListener("DOMContentLoaded", async function () {
             }
         });
 
-        // Lists every family member as a chip. The add form selects you by default;
-        // the edit form selects the event's current people.
-        function renderEventAssignees(container = eventAssignees, selectedIds = [meId]) {
+        // The add form starts unselected; the edit form keeps the event's current people.
+        function renderEventAssignees(container = eventAssignees, selectedIds = []) {
             container.replaceChildren();
+            appendAddAllButton(container);
             householdData.family.forEach(member => {
                 const label = document.createElement("label");
                 label.className = "task-assignee-option";
@@ -2011,8 +2222,10 @@ document.addEventListener("DOMContentLoaded", async function () {
         }
 
         function createTaskSummary(task, options = {}) {
+            const canToggleCompletion = options.allowCompletion && isAssignedToCurrentUser(task) &&
+                ["accepted", "completed"].includes(task.status);
             const card = document.createElement("article");
-            card.className = "task-list-card roomie-card roomie-task-card roomie-person-card";
+            card.className = `task-list-card roomie-card roomie-task-card roomie-person-card${canToggleCompletion ? " task-completable" : ""}`;
             if (task.status === "completed") {
                 card.classList.add("completed");
             }
@@ -2047,10 +2260,20 @@ document.addEventListener("DOMContentLoaded", async function () {
                 return circle;
             }
  
-            const avatar = document.createElement("span");
-            avatar.className = "task-list-avatars";
+            const avatar = document.createElement(canToggleCompletion ? "button" : "span");
+            avatar.className = `task-list-avatars${canToggleCompletion ? " task-avatar-details" : ""}`;
             avatar.style.cssText = "display:flex;flex:0 0 auto;align-items:center;";
-            avatar.setAttribute("aria-label", `Assigned to ${assignedNames.join(", ")}`);
+            if (canToggleCompletion) {
+                avatar.type = "button";
+                avatar.setAttribute("aria-label", `View task details: ${task.title}`);
+                avatar.title = `Assigned to ${assignedNames.join(", ")}`;
+                avatar.addEventListener("click", event => {
+                    event.stopPropagation();
+                    openTask(task.id);
+                });
+            } else {
+                avatar.setAttribute("aria-label", `Assigned to ${assignedNames.join(", ")}`);
+            }
             // Up to 3 people show their circle; with more, show 2 and a "+N" circle for the rest
             const shownAssignees = assignees.length > 3 ? assignees.slice(0, 2) : assignees;
             const avatarList = assignees.length
@@ -2084,7 +2307,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
             appendTaskOverdue(card, task);
 
-            if (options.allowCompletion && isAssignedToCurrentUser(task) && ["accepted", "completed"].includes(task.status)) {
+            if (canToggleCompletion) {
                 const checkbox = document.createElement("input");
                 checkbox.className = "task-completion-toggle";
                 checkbox.type = "checkbox";
@@ -2094,6 +2317,10 @@ document.addEventListener("DOMContentLoaded", async function () {
                     updateTask(task, { status: checkbox.checked ? "completed" : "accepted" });
                 });
                 card.append(checkbox);
+                card.addEventListener("click", event => {
+                    if (event.target instanceof Element && event.target.closest("button, input")) return;
+                    updateTask(task, { status: task.status === "completed" ? "accepted" : "completed" });
+                });
             } else if (task.status === "completed") {
                 const status = document.createElement("span");
                 status.className = "status completed";
@@ -2107,7 +2334,7 @@ document.addEventListener("DOMContentLoaded", async function () {
             }
  
             card.prepend(avatar, details);
-            if (options.openable !== false) {
+            if (options.openable !== false && !canToggleCompletion) {
                 makeTaskCardOpenable(card, task);
             }
             return card;
@@ -2536,6 +2763,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
         function renderAssigneeOptions(selectedIds = [], container = taskAssigneeOptions) {
             container.replaceChildren();
+            appendAddAllButton(container);
             familyMembers.forEach((member, index) => {
                 const label = document.createElement("label");
                 label.className = "task-assignee-option";
@@ -2560,7 +2788,7 @@ document.addEventListener("DOMContentLoaded", async function () {
             assignedTasks = [...window.roomieCloud.tasks];
 
             const selected = [...taskAssigneeOptions.querySelectorAll('input:checked')].map(input => input.value);
-            renderAssigneeOptions(selected.length ? selected : [memberId(familyMembers[0], 0)]);
+            renderAssigneeOptions(selected);
             if (requestedTaskId && assignedTasks.some(task => task.id === requestedTaskId)) {
                 openTaskId = requestedTaskId;
                 requestedTaskId = null;
@@ -2719,7 +2947,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                     status: "requested"
                 });
                 addTaskForm.reset();
-                renderAssigneeOptions([memberId(familyMembers[0], 0)]);
+                renderAssigneeOptions();
                 addTaskForm.hidden = true;
                 addTaskButton.setAttribute("aria-expanded", "false");
             } catch (error) {

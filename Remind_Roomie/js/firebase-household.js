@@ -239,7 +239,7 @@ export function createHouseholdCloud(householdId, user, onError, headId) {
     return ids;
   };
   const cloud = {
-    householdId, headId, user, tasks: [], events: [],
+    householdId, headId, user, tasks: [], events: [], tasksLoaded: false, eventsLoaded: false,
     removedEventIds: readRemovedEventIds(), members: [], reportError: onError
   };
   cloud.createInvitation = email => createHouseholdInvitation(householdId, email);
@@ -366,11 +366,13 @@ export function createHouseholdCloud(householdId, user, onError, headId) {
         _remote: true,
         status: task.status || (task.completed ? "completed" : "requested")
       }));
+      cloud.tasksLoaded = true;
       window.householdData.tasks = cloud.tasks;
       window.dispatchEvent(new CustomEvent("roomie:tasks-updated"));
     }, onError),
     listenToEvents(householdId, events => {
       cloud.events = events;
+      cloud.eventsLoaded = true;
       cloud.removedEventIds = [...new Set([...cloud.removedEventIds, ...readRemovedEventIds()])];
       window.householdData.calendar.shared = events.map(event => ({
         ...event,

@@ -80,6 +80,7 @@ test('George personal event reaches Max Shared live, with creator-only edit/dele
   await open(max, 'max');
   await max.locator('[data-scope="shared"]').click();
   await create(page, 'George dentist');
+  await page.locator('#eventAssignees input[value="george"]').check();
   await submit(page);
   await expect(page.locator('#dayEvents')).toContainText('George dentist');
   await expect(max.locator('#dayEvents')).toContainText('George dentist');
@@ -97,6 +98,20 @@ test('George personal event reaches Max Shared live, with creator-only edit/dele
   await page.getByRole('button', {name:'Delete event',exact:true}).click();
   await page.locator('#confirmDelete').click();
   await expect(max.locator('#dayEvents')).not.toContainText('Dentist updated');
+});
+
+test('event assignment starts with everyone unchecked and Add all selects the household', async ({ context, page }) => {
+  await backend(context);
+  await open(page);
+  await create(page, 'Household dinner');
+  const assignees = page.locator('#eventAssignees input[type="checkbox"]');
+  await expect(assignees).toHaveCount(3);
+  expect(await assignees.evaluateAll(inputs => inputs.map(input => input.checked))).toEqual([false, false, false]);
+  await page.locator('#eventAssignees').getByRole('button', { name: 'Add all' }).click();
+  expect(await assignees.evaluateAll(inputs => inputs.map(input => input.checked))).toEqual([true, true, true]);
+  await submit(page);
+  await expect.poll(() => page.evaluate(() => window.roomieCloud.events.at(-1)?.attendees))
+    .toEqual(['george', 'max', 'other']);
 });
 
 test('Personal follows guest list even when the creator is excluded', async ({context, page}) => {
@@ -184,6 +199,7 @@ test.describe('event assignment date', () => {
     await backend(context);
     await open(page);
     await create(page, 'Household dinner');
+    await page.locator('#eventAssignees').getByRole('button', { name: 'Add all' }).click();
 
     const date = page.locator('#eventDate');
     await expect(date).toHaveAttribute('min', '2026-11-21');

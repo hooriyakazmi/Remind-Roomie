@@ -737,6 +737,22 @@ button {
     align-items: center;
 }
 
+.task-list-card.task-completable {
+    cursor: pointer;
+}
+
+.task-list-avatars.task-avatar-details {
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.task-list-avatars.task-avatar-details:focus-visible {
+    outline: 2px solid #337c6e;
+    outline-offset: 3px;
+    border-radius: 50%;
+}
+
 .task-list-avatar {
     width: 30px;
     height: 30px;
@@ -801,6 +817,22 @@ button {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+}
+
+.assignee-add-all {
+    grid-column: 1 / -1;
+    justify-self: start;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: #17675b;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.assignee-add-all:focus-visible {
+    outline: 2px solid #337c6e;
+    outline-offset: 3px;
 }
 
 .task-form-label {
