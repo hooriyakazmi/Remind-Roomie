@@ -119,9 +119,16 @@ test('Personal follows guest list even when the creator is excluded', async ({co
 test('the creator can delete a past event from its details and retry a failed deletion', async ({ context, page }) => {
   await backend(context);
   await open(page);
-  await create(page, 'Past appointment');
-  await page.locator('#eventDate').fill('2020-11-12');
-  await submit(page);
+  await page.evaluate(() => {
+    const event = {
+      id: 'past-event', title: 'Past appointment', date: '2020-11-12',
+      time: '10:00', endTime: '11:00', createdBy: 'george',
+      attendees: ['george'], scope: 'personal', _remote: true
+    };
+    window.roomieCloud.events = [event];
+    window.householdData.calendar.shared = [event];
+    window.dispatchEvent(new CustomEvent('roomie:events-updated'));
+  });
   await page.getByRole('button', { name: 'Past Events' }).click();
   await page.locator('#pastEvents').getByText('Past appointment').click();
   const remove = page.getByRole('button', { name: 'Delete event', exact: true });
@@ -134,6 +141,29 @@ test('the creator can delete a past event from its details and retry a failed de
   await page.evaluate(() => { window.failEventDelete = false; });
   await confirmation.getByRole('button', { name: 'Delete', exact: true }).click();
   await expect(page.locator('#pastEvents')).toHaveText('No past events.');
+});
+
+test.describe('event assignment date', () => {
+  test.use({ timezoneId: 'America/Chicago' });
+
+  test('rejects a past date and allows an event dated today', async ({ context, page }) => {
+    await page.clock.setFixedTime(new Date('2026-11-22T02:00:00Z'));
+    await backend(context);
+    await open(page);
+    await create(page, 'Household dinner');
+
+    const date = page.locator('#eventDate');
+    await expect(date).toHaveAttribute('min', '2026-11-21');
+    await date.fill('2026-11-15');
+    await page.locator('#addEventForm').evaluate(form => form.requestSubmit());
+    await expect(page.locator('#eventMessage')).toHaveText('Choose today or a future date.');
+    await expect(page.locator('#addEventView')).toBeVisible();
+    await expect.poll(() => page.evaluate(() => window.roomieCloud.events.length)).toBe(0);
+
+    await date.fill('2026-11-21');
+    await submit(page);
+    await expect(page.locator('#dayEvents')).toContainText('Household dinner');
+  });
 });
 
 test('Settings toggle includes tasks assigned to or by the user and updates an open calendar', async ({context, page}) => {

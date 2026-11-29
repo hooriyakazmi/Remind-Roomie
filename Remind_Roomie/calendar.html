@@ -117,7 +117,7 @@
                 <div class="cal-form-card">
                     <div class="cal-form-row">
                         <label for="eventDate">Date</label>
-                        <input id="eventDate" type="date">
+                        <input id="eventDate" type="date" aria-describedby="eventMessage">
                     </div>
 
                     <div class="cal-form-row">
@@ -148,7 +148,7 @@
                     </div>
                 </div>
 
-                <p class="family-message" id="eventMessage" hidden></p>
+                <p class="family-message" id="eventMessage" role="alert" hidden></p>
 
                 <div class="cal-form-actions">
                     <button type="button" class="secondary-button" id="cancelAddEvent">Cancel</button>
@@ -279,7 +279,7 @@
 
     <script src="js/form-controls.js?v=20261108-addbtn-1"></script>
     <script src="js/data.js?v=20261108-addbtn-1"></script>
-    <script src="js/script.js?v=20261121-delete-completed-1"></script>
+    <script src="js/script.js?v=20261129-no-past-events-1"></script>
 
 </body>
 </html>

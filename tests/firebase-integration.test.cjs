@@ -90,6 +90,14 @@ function storage(initial = {}) {
   return { getItem: k => entries.get(k) ?? null, setItem: (k, v) => entries.set(k, v) };
 }
 
+function localDate(date) {
+  return [date.getFullYear(), String(date.getMonth() + 1).padStart(2, '0'), String(date.getDate()).padStart(2, '0')].join('-');
+}
+
+function localToday() {
+  return localDate(new Date());
+}
+
 test('household chat listens in chronological order and writes authenticated, trimmed messages', async () => {
   const fake = mockFirestore();
   const api = await loadModule('firebase-household.js', fake.sdk, { window: { householdData: {} } });
@@ -471,12 +479,27 @@ test('personal events use household persistence and retain their guest list', as
     return 'personal-remote';
   };
   const fields = page.elements;
-  for (const [id, value] of Object.entries({ eventTitle: 'Dentist', eventDate: '2026-11-12', eventTime: '10:00', eventEndTime: '11:00' })) fields.get(id).value = value;
+  for (const [id, value] of Object.entries({ eventTitle: 'Dentist', eventDate: localToday(), eventTime: '10:00', eventEndTime: '11:00' })) fields.get(id).value = value;
   await fields.get('addEventForm').listeners.submit({ preventDefault() {} });
   assert.equal(created.scope, 'personal');
   assert.deepEqual(Array.from(created.attendees), ['alice']);
   assert.equal(saved.getItem('remindRoomieCalendarEvents:alice'), null);
   assert.equal(fields.get('dayEvents').children.length, 1);
+});
+
+test('event creation rejects past and invalid dates before writing, and accepts today', async () => {
+  const fake = mockFirestore();
+  const api = await loadModule('firebase-household.js', fake.sdk, { window: { householdData: {} } });
+  const cloud = api.createHouseholdCloud('home', { uid: 'alice' }, () => {});
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+
+  await assert.rejects(cloud.addEvent({ title: 'Past event', date: localDate(yesterday) }), /today or a future date/);
+  await assert.rejects(cloud.addEvent({ title: 'Invalid event', date: '2099-02-31' }), /today or a future date/);
+  assert.equal(fake.stored.size, 0);
+
+  await cloud.addEvent({ title: 'Today event', date: localToday() });
+  assert.equal([...fake.stored.values()][0].date, localToday());
 });
 
 test('shared event create uses snapshot once and edit/delete call the cloud', async () => {
@@ -493,7 +516,7 @@ test('shared event create uses snapshot once and edit/delete call the cloud', as
     page.listeners['roomie:events-updated']();
     return 'remote';
   };
-  for (const [id, value] of Object.entries({ eventTitle: 'Dinner', eventDate: '2026-11-12', eventTime: '18:00', eventEndTime: '19:00' })) fields.get(id).value = value;
+  for (const [id, value] of Object.entries({ eventTitle: 'Dinner', eventDate: localToday(), eventTime: '18:00', eventEndTime: '19:00' })) fields.get(id).value = value;
   await fields.get('addEventForm').listeners.submit({ preventDefault() {}, stopImmediatePropagation() {} });
   assert.equal(page.householdData.calendar.shared.length, 1);
   assert.equal(fields.get('dayEvents').children.length, 1);

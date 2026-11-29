@@ -180,7 +180,17 @@ export function listenToEvents(householdId, callback, onError) {
   );
 }
 
+function isTodayOrFutureDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return false;
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return value >= today;
+}
+
 export async function addHouseholdEvent(householdId, event) {
+  if (!isTodayOrFutureDate(event.date)) throw new Error("Choose today or a future date.");
   const eventRef = doc(collection(db, "households", householdId, "events"));
   const { id, ...eventData } = event;
   await setDoc(eventRef, {

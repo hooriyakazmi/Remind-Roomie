@@ -1123,6 +1123,18 @@ document.addEventListener("DOMContentLoaded", async function () {
             eventMessage.hidden = false;
         }
 
+        eventDate.addEventListener("invalid", () => {
+            eventDate.min = toISODate(new Date());
+            if (eventDate.value && eventDate.value < eventDate.min) {
+                showEventMessage("Choose today or a future date.");
+            }
+        });
+        eventDate.addEventListener("input", () => {
+            if (eventMessage.textContent === "Choose today or a future date.") {
+                eventMessage.hidden = true;
+            }
+        });
+
         // Lists every family member as a chip. The add form selects you by default;
         // the edit form selects the event's current people.
         function renderEventAssignees(container = eventAssignees, selectedIds = [meId]) {
@@ -1508,7 +1520,8 @@ document.addEventListener("DOMContentLoaded", async function () {
             eventDetailView.hidden = true;
             addEventView.hidden = false;
             addEventButton.hidden = true;
-            eventDate.value = selectedDate;
+            eventDate.min = toISODate(new Date());
+            eventDate.value = selectedDate < eventDate.min ? eventDate.min : selectedDate;
             window.scrollTo(0, 0);
             eventTitle.focus();
         }
@@ -1527,9 +1540,15 @@ document.addEventListener("DOMContentLoaded", async function () {
                 showEventMessage("Enter a title for the event.");
                 return;
             }
+            eventDate.min = toISODate(new Date());
             if (!eventDate.value) {
                 eventDate.focus();
                 showEventMessage("Choose a date for the event.");
+                return;
+            }
+            if (eventDate.value < eventDate.min) {
+                eventDate.focus();
+                showEventMessage("Choose today or a future date.");
                 return;
             }
             if (!eventTime.value || !eventEndTime.value) {
