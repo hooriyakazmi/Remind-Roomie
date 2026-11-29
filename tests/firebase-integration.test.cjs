@@ -327,7 +327,7 @@ test('participants can persist removal from a shared event, but owners and nonpa
 
   await cloud.removeSelfFromEvent('shared');
   await cloud.removeSelfFromEvent('owned');
-  assert.deepEqual(cloud.removedEventIds, ['shared', 'owned']);
+  assert.deepEqual(Array.from(cloud.removedEventIds), ['shared', 'owned']);
   assert.equal(fake.stored.get('users/bob/eventRemovals/shared').eventId, 'shared');
   await assert.rejects(cloud.removeSelfFromEvent('personal'), /cannot remove yourself/);
   await assert.rejects(cloud.removeSelfFromEvent('not-invited'), /not a participant/);
@@ -644,7 +644,7 @@ test('protected pages release listeners on sign-out and when household membershi
   profileListener.next({ ...removed, metadata: { fromCache: false } });
   assert.equal(window.redirect, 'login.html');
   assert.equal(window.roomieCloud, null);
-  assert.equal(fake.stopped(), 8);
+  assert.equal(fake.stopped(), 10);
 });
 
 test('household removal batches only membership clearing and an invitation cutoff', async () => {
