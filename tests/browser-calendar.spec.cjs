@@ -19,6 +19,13 @@ async function backend(context) {
     ];
     const cloud = window.roomieCloud = {
       user:{uid}, members, membersReady:Promise.resolve(), tasks, events:[],
+      removedEventIds:JSON.parse(localStorage.getItem('testEventRemovals:' + uid) || '[]'),
+      removeSelfFromEvent:async id => {
+        const ids = [...new Set([...cloud.removedEventIds, id])];
+        localStorage.setItem('testEventRemovals:' + uid, JSON.stringify(ids));
+        cloud.removedEventIds = ids;
+        window.dispatchEvent(new CustomEvent('roomie:events-updated'));
+      },
       addEvent:async event => {
         const result = {...event, id:crypto.randomUUID(), createdBy:uid, _remote:true};
         const events = [...JSON.parse(localStorage.getItem('testEvents') || '[]'), result];
@@ -116,6 +123,32 @@ test('Personal follows guest list even when the creator is excluded', async ({co
   await expect(max.locator('#dayEvents')).not.toContainText('Updated invitation');
 });
 
+test('a participant can remove a shared event from both of their calendar views only', async ({context, page}) => {
+  await backend(context);
+  const creator = await context.newPage();
+  await open(creator);
+  await create(creator, 'Shared picnic');
+  await creator.locator('#eventAssignees input[value="max"]').check();
+  await submit(creator);
+  await expect(creator.locator('#dayEvents')).toContainText('Shared picnic');
+
+  await open(page, 'max');
+  await expect(page.locator('#dayEvents')).toContainText('Shared picnic');
+  await page.locator('#dayEvents .cal-event').click();
+  await page.getByRole('button', { name: 'Remove me from event' }).click();
+  await expect(page.locator('#calendarView')).toBeVisible();
+  await expect(page.locator('#dayEvents')).not.toContainText('Shared picnic');
+  await page.locator('[data-scope="shared"]').click();
+  await expect(page.locator('#dayEvents')).not.toContainText('Shared picnic');
+
+  await page.reload();
+  await expect(page.locator('#dayEvents')).not.toContainText('Shared picnic');
+  await page.locator('[data-scope="shared"]').click();
+  await expect(page.locator('#dayEvents')).not.toContainText('Shared picnic');
+  await creator.locator('[data-scope="shared"]').click();
+  await expect(creator.locator('#dayEvents')).toContainText('Shared picnic');
+});
+
 test('the creator can delete a past event from its details and retry a failed deletion', async ({ context, page }) => {
   await backend(context);
   await open(page);
@@ -163,6 +196,33 @@ test.describe('event assignment date', () => {
     await date.fill('2026-11-21');
     await submit(page);
     await expect(page.locator('#dayEvents')).toContainText('Household dinner');
+  });
+
+  test('does not allow changing an event date to the past', async ({ context, page }) => {
+    await page.clock.setFixedTime(new Date('2026-11-22T02:00:00Z'));
+    await backend(context);
+    await open(page);
+    await page.evaluate(() => {
+      const event = {
+        id: 'future-event', title: 'Dinner', date: '2026-11-21',
+        time: '18:00', endTime: '19:00', createdBy: 'george',
+        attendees: ['george'], scope: 'personal', _remote: true
+      };
+      window.roomieCloud.events = [event];
+      window.householdData.calendar.shared = [event];
+      window.dispatchEvent(new CustomEvent('roomie:events-updated'));
+    });
+
+    await page.locator('#dayEvents .cal-event').click();
+    await page.getByRole('button', { name: 'Edit event', exact: true }).click();
+    await page.locator('#editDate').fill('2026-11-15');
+    await page.locator('#editEventForm').evaluate(form => form.requestSubmit());
+    await expect(page.locator('#editMessage')).toHaveText('Choose today or a future date.');
+    await expect.poll(() => page.evaluate(() => window.roomieCloud.events[0].date)).toBe('2026-11-21');
+
+    await page.locator('#editDate').fill('2026-11-22');
+    await page.locator('#editEventForm').evaluate(form => form.requestSubmit());
+    await expect.poll(() => page.evaluate(() => window.roomieCloud.events[0].date)).toBe('2026-11-22');
   });
 });
 

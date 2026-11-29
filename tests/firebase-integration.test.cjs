@@ -304,11 +304,33 @@ test('household subscriptions update existing page data and can all unsubscribe'
   assert.equal(window.householdData.calendar.shared[0].owner, 'Alice');
   fake.listeners[2].next({ docs: [{ id: 'alice', data: () => ({ displayName: 'Alice' }) }] });
   assert.equal(cloud.members[0].role, 'You');
+  fake.listeners[3].next({ docs: [{ id: 'meeting', data: () => ({ householdId: 'home', eventId: 'meeting' }) }] });
+  assert.deepEqual(cloud.removedEventIds, ['meeting']);
   fake.listeners[0].error('offline');
   assert.deepEqual(errors, ['offline']);
-  assert.deepEqual(events, ['roomie:tasks-updated', 'roomie:events-updated', 'roomie:members-updated']);
+  assert.deepEqual(events, ['roomie:tasks-updated', 'roomie:events-updated', 'roomie:members-updated', 'roomie:events-updated']);
   cloud.stop.forEach(stop => stop());
-  assert.equal(fake.stopped(), 3);
+  assert.equal(fake.stopped(), 4);
+});
+
+test('participants can persist removal from a shared event, but owners and nonparticipants cannot', async () => {
+  const fake = mockFirestore();
+  const api = await loadModule('firebase-household.js', fake.sdk, { window: { householdData: {} } });
+  const cloud = api.createHouseholdCloud('home', { uid: 'bob' }, () => {});
+  cloud.members = [{ id: 'bob', name: 'Bob' }, { id: 'alice', name: 'Alice' }];
+  cloud.events = [
+    { id: 'shared', createdBy: 'alice', scope: 'shared', attendees: ['bob'] },
+    { id: 'personal', createdBy: 'alice', scope: 'personal', attendees: ['bob'] },
+    { id: 'not-invited', createdBy: 'alice', scope: 'shared', attendees: ['alice'] },
+    { id: 'owned', createdBy: 'bob', scope: 'shared', attendees: ['bob'] }
+  ];
+
+  await cloud.removeSelfFromEvent('shared');
+  await cloud.removeSelfFromEvent('owned');
+  assert.deepEqual(cloud.removedEventIds, ['shared', 'owned']);
+  assert.equal(fake.stored.get('users/bob/eventRemovals/shared').eventId, 'shared');
+  await assert.rejects(cloud.removeSelfFromEvent('personal'), /cannot remove yourself/);
+  await assert.rejects(cloud.removeSelfFromEvent('not-invited'), /not a participant/);
 });
 
 test('legacy import keeps decisions, edits and personal privacy; retry does not overwrite cloud changes', async () => {
@@ -502,6 +524,23 @@ test('event creation rejects past and invalid dates before writing, and accepts 
   assert.equal([...fake.stored.values()][0].date, localToday());
 });
 
+test('event updates cannot move an event into the past but can preserve an existing past date', async () => {
+  const fake = mockFirestore();
+  const api = await loadModule('firebase-household.js', fake.sdk, { window: { householdData: {} } });
+  const cloud = api.createHouseholdCloud('home', { uid: 'alice' }, () => {});
+  const yesterday = new Date();
+  yesterday.setDate(yesterday.getDate() - 1);
+  fake.stored.set('households/home/events/future', { date: localToday() });
+  fake.stored.set('households/home/events/past', { date: '2020-11-12' });
+
+  await assert.rejects(cloud.updateEvent('future', { date: localDate(yesterday) }), /today or a future date/);
+  assert.equal(fake.writes.length, 0);
+
+  await cloud.updateEvent('past', { title: 'Updated historical event', date: '2020-11-12' });
+  assert.equal(fake.writes[0].ref, 'households/home/events/past');
+  assert.equal(fake.writes[0].data.title, 'Updated historical event');
+});
+
 test('shared event create uses snapshot once and edit/delete call the cloud', async () => {
   const cloud = { user: { uid: 'alice' }, members: [], tasks: [], events: [] };
   const page = await loadPage('calendar', cloud);
@@ -526,7 +565,7 @@ test('shared event create uses snapshot once and edit/delete call the cloud', as
   fields.get('editAssignees').append(editPerson);
   cloud.updateEvent = async (id, changes) => { update = { id, changes }; };
   cloud.deleteEvent = async id => { deleted = id; };
-  for (const [id, value] of Object.entries({ editTitle: 'Dinner updated', editDate: '2026-11-12', editTime: '18:30', editEndTime: '19:30' })) fields.get(id).value = value;
+  for (const [id, value] of Object.entries({ editTitle: 'Dinner updated', editDate: localToday(), editTime: '18:30', editEndTime: '19:30' })) fields.get(id).value = value;
   await fields.get('editEventForm').listeners.submit({ preventDefault() {}, stopImmediatePropagation() {} });
   assert.equal(update.id, 'remote');
   assert.equal(update.changes.title, 'Dinner updated');
@@ -590,11 +629,11 @@ test('protected pages release listeners on sign-out and when household membershi
   assert.equal(cloud.headId, 'alice');
   assert.equal(window.householdData.user.name, 'Alice');
   assert.equal(elements.get('accountName').textContent, 'Alice');
-  assert.equal(fake.listeners.length, 4);
+  assert.equal(fake.listeners.length, 5);
   await elements.get('signOutButton').listeners.click();
   assert.equal(window.redirect, 'login.html');
   assert.equal(window.roomieCloud, null);
-  assert.equal(fake.stopped(), 4);
+  assert.equal(fake.stopped(), 5);
   window.redirect = null;
   await authChanged({ uid: 'alice' });
   const profileListener = fake.listeners.at(-1);

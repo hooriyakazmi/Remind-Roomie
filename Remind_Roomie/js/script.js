@@ -692,6 +692,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         const calendarView = document.getElementById("calendarView");
         const eventDetailView = document.getElementById("eventDetailView");
         const eventHero = document.getElementById("eventHero");
+        const eventActionMessage = document.getElementById("eventActionMessage");
         const eventDetailCard = document.getElementById("eventDetailCard");
         const editEventForm = document.getElementById("editEventForm");
         const editTitle = document.getElementById("editTitle");
@@ -826,7 +827,8 @@ document.addEventListener("DOMContentLoaded", async function () {
                 ...savedEvents.map(event => event.scope === "shared"
                     ? { ...event, kind: "family", owner: event.addedBy }
                     : { ...event, kind: "personal", owner: meId })
-            ];
+            ].filter(event => !event._remote ||
+                !window.roomieCloud.removedEventIds?.includes(String(event.id)));
         }
 
         // Explicit guest lists decide Personal visibility, including for the creator.
@@ -1247,6 +1249,11 @@ document.addEventListener("DOMContentLoaded", async function () {
             const isOwner = event._remote
                 ? event.createdBy === window.roomieCloud.user.uid
                 : isMe(event.owner);
+            const isSharedEvent = event.scope !== "personal" &&
+                (event.kind === "family" || event.scope === "shared" || event.sharedWithFamily);
+            const isParticipant = event._remote && isSharedEvent &&
+                (!event.attendees?.length || event.attendees.some(isMe)) &&
+                !window.roomieCloud.removedEventIds?.includes(String(event.id));
             const owner = recipientOf(event);
 
             // Hero card, tinted with the recipient's secondary color
@@ -1261,34 +1268,58 @@ document.addEventListener("DOMContentLoaded", async function () {
             label.className = "cal-form-label";
             label.textContent = "Event";
             top.append(label);
+            eventActionMessage.hidden = true;
 
-            if (isOwner && !editingEvent) {
+            if ((isOwner || isParticipant) && !editingEvent) {
                 const actions = document.createElement("div");
                 actions.className = "cal-hero-actions";
 
-                const editButton = document.createElement("button");
-                editButton.type = "button";
-                editButton.className = "cal-edit-button";
-                editButton.setAttribute("aria-label", "Edit event");
-                editButton.innerHTML = '<i class="fa-solid fa-pencil" aria-hidden="true"></i>';
-                editButton.addEventListener("click", () => {
-                    editingEvent = true;
-                    renderDetail();
-                });
+                if (isOwner) {
+                    const editButton = document.createElement("button");
+                    editButton.type = "button";
+                    editButton.className = "cal-edit-button";
+                    editButton.setAttribute("aria-label", "Edit event");
+                    editButton.innerHTML = '<i class="fa-solid fa-pencil" aria-hidden="true"></i>';
+                    editButton.addEventListener("click", () => {
+                        editingEvent = true;
+                        renderDetail();
+                    });
 
-                const deleteButton = document.createElement("button");
-                deleteButton.type = "button";
-                deleteButton.className = "cal-edit-button";
-                deleteButton.setAttribute("aria-label", "Delete event");
-                if (event.date < todayISO) {
-                    deleteButton.classList.add("cal-edit-button-labeled");
-                    deleteButton.textContent = "Delete event";
-                } else {
-                    deleteButton.innerHTML = '<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';
+                    const deleteButton = document.createElement("button");
+                    deleteButton.type = "button";
+                    deleteButton.className = "cal-edit-button";
+                    deleteButton.setAttribute("aria-label", "Delete event");
+                    if (event.date < todayISO) {
+                        deleteButton.classList.add("cal-edit-button-labeled");
+                        deleteButton.textContent = "Delete event";
+                    } else {
+                        deleteButton.innerHTML = '<i class="fa-solid fa-trash-can" aria-hidden="true"></i>';
+                    }
+                    deleteButton.addEventListener("click", () => openDeleteModal(event.id, deleteButton));
+                    actions.append(editButton, deleteButton);
                 }
-                deleteButton.addEventListener("click", () => openDeleteModal(event.id, deleteButton));
 
-                actions.append(editButton, deleteButton);
+                if (isParticipant) {
+                    const removeButton = document.createElement("button");
+                    removeButton.type = "button";
+                    removeButton.className = "cal-edit-button cal-edit-button-labeled";
+                    removeButton.setAttribute("aria-label", "Remove me from event");
+                    removeButton.textContent = "Remove me";
+                    removeButton.addEventListener("click", async () => {
+                        removeButton.disabled = true;
+                        try {
+                            await window.roomieCloud.removeSelfFromEvent(event.id);
+                            showCalendarView();
+                        } catch (error) {
+                            console.error("Could not remove yourself from the event.", error);
+                            eventActionMessage.textContent = "Could not remove yourself from this event. Please try again.";
+                            eventActionMessage.hidden = false;
+                            removeButton.disabled = false;
+                        }
+                    });
+                    actions.append(removeButton);
+                }
+
                 top.append(actions);
             }
 
@@ -1428,6 +1459,12 @@ document.addEventListener("DOMContentLoaded", async function () {
             if (!editDate.value) {
                 editDate.focus();
                 showEditMessage("Choose a date for the event.");
+                return;
+            }
+            const originalEvent = allEvents().find(item => item.id === openEventId);
+            if (editDate.value < toISODate(new Date()) && editDate.value !== originalEvent?.date) {
+                editDate.focus();
+                showEditMessage("Choose today or a future date.");
                 return;
             }
             if (!editTime.value || !editEndTime.value) {
