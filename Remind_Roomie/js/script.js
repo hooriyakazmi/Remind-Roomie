@@ -1249,10 +1249,9 @@ document.addEventListener("DOMContentLoaded", async function () {
             const isOwner = event._remote
                 ? event.createdBy === window.roomieCloud.user.uid
                 : isMe(event.owner);
-            const isSharedEvent = event.scope !== "personal" &&
-                (event.kind === "family" || event.scope === "shared" || event.sharedWithFamily);
-            const isParticipant = event._remote && isSharedEvent &&
-                (!event.attendees?.length || event.attendees.some(isMe)) &&
+            const attendees = Array.isArray(event.attendees) ? event.attendees : [];
+            const isParticipant = event._remote &&
+                (attendees.some(isMe) || (!attendees.length && event.scope !== "personal")) &&
                 !window.roomieCloud.removedEventIds?.includes(String(event.id));
             const owner = recipientOf(event);
 

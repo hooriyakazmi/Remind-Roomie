@@ -293,7 +293,9 @@ test('accepting a task without an explanation records the response and updates t
 test('household subscriptions update existing page data and can all unsubscribe', async () => {
   const fake = mockFirestore();
   const events = [];
-  const window = { householdData: { calendar: {} }, dispatchEvent: event => events.push(event.type) };
+  const saved = storage();
+  saved.setItem('remindRoomieEventRemovals:home:alice', JSON.stringify(['local-only']));
+  const window = { householdData: { calendar: {} }, localStorage: saved, dispatchEvent: event => events.push(event.type) };
   const api = await loadModule('firebase-household.js', fake.sdk, { window, CustomEvent: class { constructor(type) { this.type = type; } } });
   const errors = [];
   const cloud = api.createHouseholdCloud('home', { uid: 'alice' }, e => errors.push(e));
@@ -305,7 +307,7 @@ test('household subscriptions update existing page data and can all unsubscribe'
   fake.listeners[2].next({ docs: [{ id: 'alice', data: () => ({ displayName: 'Alice' }) }] });
   assert.equal(cloud.members[0].role, 'You');
   fake.listeners[3].next({ docs: [{ id: 'meeting', data: () => ({ householdId: 'home', eventId: 'meeting' }) }] });
-  assert.deepEqual(cloud.removedEventIds, ['meeting']);
+  assert.deepEqual(Array.from(cloud.removedEventIds), ['meeting', 'local-only']);
   fake.listeners[0].error('offline');
   assert.deepEqual(errors, ['offline']);
   assert.deepEqual(events, ['roomie:tasks-updated', 'roomie:events-updated', 'roomie:members-updated', 'roomie:events-updated']);
@@ -313,24 +315,39 @@ test('household subscriptions update existing page data and can all unsubscribe'
   assert.equal(fake.stopped(), 4);
 });
 
-test('participants can persist removal from a shared event, but owners and nonparticipants cannot', async () => {
+test('participants, including creators, can persist removal; nonparticipants cannot', async () => {
   const fake = mockFirestore();
-  const api = await loadModule('firebase-household.js', fake.sdk, { window: { householdData: {} } });
+  const saved = storage();
+  const window = { householdData: {}, localStorage: saved, dispatchEvent() {} };
+  const api = await loadModule('firebase-household.js', fake.sdk, {
+    window, CustomEvent: class { constructor(type) { this.type = type; } }
+  });
   const cloud = api.createHouseholdCloud('home', { uid: 'bob' }, () => {});
   cloud.members = [{ id: 'bob', name: 'Bob' }, { id: 'alice', name: 'Alice' }];
   cloud.events = [
     { id: 'shared', createdBy: 'alice', scope: 'shared', attendees: ['bob'] },
     { id: 'personal', createdBy: 'alice', scope: 'personal', attendees: ['bob'] },
+    { id: 'personal-owner', createdBy: 'bob', scope: 'personal', attendees: ['bob'] },
     { id: 'not-invited', createdBy: 'alice', scope: 'shared', attendees: ['alice'] },
     { id: 'owned', createdBy: 'bob', scope: 'shared', attendees: ['bob'] }
   ];
 
   await cloud.removeSelfFromEvent('shared');
+  await cloud.removeSelfFromEvent('personal');
   await cloud.removeSelfFromEvent('owned');
-  assert.deepEqual(Array.from(cloud.removedEventIds), ['shared', 'owned']);
+  assert.deepEqual(Array.from(cloud.removedEventIds), ['shared', 'personal', 'owned']);
+  assert.deepEqual(JSON.parse(saved.getItem('remindRoomieEventRemovals:home:bob')), ['personal']);
   assert.equal(fake.stored.get('users/bob/eventRemovals/shared').eventId, 'shared');
-  await assert.rejects(cloud.removeSelfFromEvent('personal'), /cannot remove yourself/);
+  assert.equal(fake.stored.get('users/bob/eventRemovals/owned').eventId, 'owned');
   await assert.rejects(cloud.removeSelfFromEvent('not-invited'), /not a participant/);
+  const reloadedCloud = api.createHouseholdCloud('home', { uid: 'bob' }, () => {});
+  assert.deepEqual(Array.from(reloadedCloud.removedEventIds), ['personal']);
+  fake.listeners.at(-1).next({ docs: [
+    { id: 'shared', data: () => ({ householdId: 'home', eventId: 'shared' }) },
+    { id: 'owned', data: () => ({ householdId: 'home', eventId: 'owned' }) }
+  ] });
+  assert.deepEqual(Array.from(reloadedCloud.removedEventIds), ['shared', 'owned', 'personal']);
+  reloadedCloud.stop.forEach(stop => stop());
 });
 
 test('legacy import keeps decisions, edits and personal privacy; retry does not overwrite cloud changes', async () => {
