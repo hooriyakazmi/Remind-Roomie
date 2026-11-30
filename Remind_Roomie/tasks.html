@@ -27,9 +27,9 @@
                 <div id="taskResponses" aria-live="polite"></div>
             </section>
 
-            <section class="task-notifications">
+            <section class="task-notifications" id="taskRequestsSection" hidden>
                 <div class="section-heading">
-                    <h2>New Task Requested</h2>
+                    <h2>My Task Requests</h2>
                 </div>
                 <div id="taskRequests" aria-live="polite"></div>
             </section>
@@ -37,17 +37,6 @@
             <section class="task-history" id="yourTasksSection">
                 <div class="section-heading">
                     <h2>Your Tasks</h2>
-                </div>
-                <div id="yourTasks" aria-live="polite"></div>
-            </section>
-
-            <section class="task-history">
-                <div class="section-heading">
-                    <h2>
-                        <button class="task-section-toggle" id="toggleAllTasks" type="button" aria-expanded="false" aria-controls="allTasks">
-                            All Tasks
-                        </button>
-                    </h2>
                     <button class="add-member-trigger" id="openAddTask" type="button" aria-expanded="false" aria-controls="addTaskForm">
                         <i class="fa-solid fa-plus" aria-hidden="true"></i>
                         Assign task
@@ -81,6 +70,18 @@
                         <button class="primary-button" type="submit">Assign task</button>
                     </div>
                 </form>
+
+                <div id="yourTasks" aria-live="polite"></div>
+            </section>
+
+            <section class="task-history">
+                <div class="section-heading">
+                    <h2>
+                        <button class="task-section-toggle" id="toggleAllTasks" type="button" aria-expanded="false" aria-controls="allTasks">
+                            All Household Tasks
+                        </button>
+                    </h2>
+                </div>
 
                 <div id="allTasks" aria-live="polite" hidden></div>
             </section>

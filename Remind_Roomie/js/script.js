@@ -483,8 +483,10 @@ document.addEventListener("DOMContentLoaded", async function () {
             }
 
             function renderReminders() {
+                // Only tasks someone else assigned to you belong in notifications
                 const assigned = sortTasksByDueDate(cloud.tasks.filter(task =>
-                    assignedToMe(task) && ["accepted", "requested"].includes(task.status)
+                    assignedToMe(task) && !isMe(task.assignedById || task.assignedBy) &&
+                    ["accepted", "requested"].includes(task.status)
                 ));
                 reminders.hidden = assigned.length === 0;
                 reminderList.replaceChildren(...assigned.map(task => {
@@ -2091,6 +2093,7 @@ document.addEventListener("DOMContentLoaded", async function () {
     // --------------------------------
 
     const taskRequests = document.getElementById("taskRequests");
+    const taskRequestsSection = document.getElementById("taskRequestsSection");
 
     if (taskRequests) {
         const taskResponsesSection = document.getElementById("taskResponsesSection");
@@ -2699,24 +2702,27 @@ document.addEventListener("DOMContentLoaded", async function () {
                 task.status === "completed" && isTaskPastDue(task)
             );
             const activeTasks = tasks.filter(task => !pastTasks.includes(task));
+            // Only requests from someone else appear here; self-assigned tasks don't need a response
             const requests = activeTasks.filter(task =>
-                task.status === "requested" && isAssignedToCurrentUser(task)
+                task.status === "requested" && isAssignedToCurrentUser(task) &&
+                !isMe(task.assignedById || task.assignedBy)
             );
             const mine = activeTasks.filter(task =>
                 isAssignedToCurrentUser(task) && ["accepted", "completed"].includes(task.status)
             );
 
-            if (requests.length) {
-                requests.forEach(task => taskRequests.append(renderRequest(task)));
+            taskRequestsSection.hidden = requests.length === 0 && !loadError;
+            requests.forEach(task => taskRequests.append(renderRequest(task)));
+
+            if (mine.length) {
+                mine.forEach(task => yourTasksList.append(createTaskSummary(task, { allowCompletion: true })));
             } else {
                 const empty = document.createElement("p");
                 empty.className = "empty-chores";
-                empty.textContent = "You're all caught up. No new task requests.";
-                taskRequests.append(empty);
+                empty.textContent = "You're all caught up. No tasks assigned to you right now.";
+                yourTasksList.append(empty);
             }
-
-            mine.forEach(task => yourTasksList.append(createTaskSummary(task, { allowCompletion: true })));
-            yourTasksSection.hidden = mine.length === 0;
+            yourTasksSection.hidden = false;
             activeTasks.forEach(task => allTasksList.append(createTaskSummary(task, {
                 allowCompletion: true,
                 showStatus: true
@@ -2937,6 +2943,8 @@ document.addEventListener("DOMContentLoaded", async function () {
                     .filter((member, index) => memberIds.includes(memberId(member, index)))
                     .map(member => member.name)
                     .join(", ");
+            // Assigning only yourself needs no response, so it starts accepted
+            const onlyMe = memberIds.length === 1 && memberIds[0] === meId;
             try {
                 await window.roomieCloud.addTask(title, assignedTo, date, {
                     memberIds,
@@ -2944,7 +2952,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                     assignedById: meId,
                     date,
                     time: newTaskTime.value,
-                    status: "requested"
+                    status: onlyMe ? "accepted" : "requested"
                 });
                 addTaskForm.reset();
                 renderAssigneeOptions();

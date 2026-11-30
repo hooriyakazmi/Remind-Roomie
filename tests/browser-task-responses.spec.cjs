@@ -208,7 +208,7 @@ test('the creator can edit and delete an unfinished task assigned to another mem
   const assignee = await context.newPage();
   await openTaskPage(page, 'alice');
   await openTaskPage(assignee);
-  await page.getByRole('button', { name: 'All Tasks' }).click();
+  await page.getByRole('button', { name: 'All Household Tasks' }).click();
   await page.getByRole('button', { name: 'View task details: Wash dishes' }).click();
   await assignee.getByRole('button', { name: 'View task details: Wash dishes' }).click();
   await expect(assignee.getByRole('button', { name: 'Edit task' })).toHaveCount(0);
