@@ -119,12 +119,13 @@ test('only the head sees Remove and can confirm a member removal from the family
   await context.route('**/js/firebase-app.js', route => route.fulfill({
     contentType: 'application/javascript',
     body: `
-      const uid = new URL(location.href).searchParams.get('as') || 'alice';
+      const params = new URL(location.href).searchParams;
+      const uid = params.get('as') || 'alice';
       const members = [
         {id:'alice',name:'Alice',initials:'A',role:'Roommate'},
         {id:'bob',name:'Bob',initials:'B',role:'Roommate'},
         {id:'cara',name:'Cara',initials:'C',role:'Roommate'}
-      ].filter(member => member.id !== localStorage.getItem('removedMember'));
+      ].filter(member => member.id !== localStorage.getItem('removedMember') && (!params.has('solo') || member.id === uid));
       const me = members.find(member => member.id === uid);
       me.role = 'You';
       window.householdData.user = me;
@@ -145,16 +146,25 @@ test('only the head sees Remove and can confirm a member removal from the family
   await roommate.goto('/family.html?as=bob');
   await expect(roommate.locator('#familyList')).toContainText('Head of family');
   await expect(roommate.getByRole('button', { name: /Remove / })).toHaveCount(0);
+  const dialog = page.getByRole('dialog', { name: 'Remove household member?' });
+  const pickerButton = page.getByRole('button', { name: 'Remove member', exact: true });
+  await page.goto('/family.html?solo');
+  await expect(page.locator('#familyList')).toContainText('Head of family · You');
+  await pickerButton.click();
+  await expect(dialog).toContainText('Your circle has only you right now.');
+  await expect(dialog.getByRole('button', { name: 'Remove', exact: true })).toBeHidden();
+  await dialog.getByRole('button', { name: 'Close' }).click();
   await page.goto('/family.html');
   await expect(page.locator('#familyList')).toContainText('Head of family · You');
   await expect(page.getByRole('button', { name: 'Remove Alice' })).toHaveCount(0);
   const remove = page.getByRole('button', { name: 'Remove Bob' });
-  const dialog = page.getByRole('dialog', { name: 'Remove household member?' });
   await remove.click();
   await expect(dialog).toContainText('Remove Bob from your family circle');
   await dialog.getByRole('button', { name: 'Cancel' }).click();
   await expect(remove).toBeVisible();
-  await remove.click();
+  await pickerButton.click();
+  await expect(dialog.getByRole('button', { name: 'Remove', exact: true })).toBeDisabled();
+  await dialog.getByRole('combobox', { name: 'Household member' }).selectOption('bob');
   await page.evaluate(() => { window.failRemoval = true; });
   await dialog.getByRole('button', { name: 'Remove', exact: true }).click();
   await expect(dialog.getByRole('alert')).toContainText('Could not remove this member');

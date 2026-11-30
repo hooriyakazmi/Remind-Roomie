@@ -271,6 +271,23 @@ service cloud.firestore {
         allow update, delete: if false;
       }
 
+      match /messageReaders/{uid}/conversations/{conversationId} {
+        function ownsReadPosition() {
+          return isMember(householdId) && request.auth.uid == uid;
+        }
+        function validReadPosition(data) {
+          return data.keys().hasOnly(['createdAt', 'messageId'])
+            && data.createdAt is timestamp && data.createdAt <= request.time
+            && data.messageId is string && data.messageId.size() > 0 && data.messageId.size() <= 1500;
+        }
+        allow read: if ownsReadPosition();
+        allow create: if ownsReadPosition() && validReadPosition(request.resource.data);
+        allow update: if ownsReadPosition() && validReadPosition(request.resource.data)
+          && (request.resource.data.createdAt > resource.data.createdAt
+            || (request.resource.data.createdAt == resource.data.createdAt
+              && request.resource.data.messageId > resource.data.messageId));
+      }
+
       match /chats/{chatId} {
         allow read: if isMember(householdId) && request.auth.uid in resource.data.memberIds;
         allow create: if signedIn() && validChat(householdId, chatId, request.resource.data);

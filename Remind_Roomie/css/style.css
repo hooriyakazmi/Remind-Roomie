@@ -144,8 +144,8 @@ button {
     padding: 0 4px;
     border: 2px solid #f4f1f1;
     border-radius: 12px;
-    background: #b2e6ef;
-    color: #24423b;
+    background: #b42318;
+    color: white;
     font-size: 11px;
     font-weight: 700;
 }
@@ -1920,6 +1920,22 @@ button {
 .family-remove-member {
     flex-shrink: 0;
     border-color: #9c2f2f;
+}
+
+.family-member-actions {
+    display: flex;
+    flex-wrap: wrap;
+    justify-content: flex-end;
+    gap: 6px;
+}
+
+.add-member-trigger.family-remove-trigger {
+    background: #f9eaea;
+    color: #9c2f2f;
+}
+
+#removeMemberPicker[hidden] {
+    display: none;
 }
 
 .cal-danger {

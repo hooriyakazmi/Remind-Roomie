@@ -300,12 +300,22 @@ document.addEventListener("DOMContentLoaded", async function () {
             const dialog = document.getElementById("notificationDialog");
             const status = document.getElementById("notificationStatus");
             const list = document.getElementById("notificationList");
+            const messages = document.getElementById("notificationMessages");
+            const messageList = document.getElementById("notificationMessageList");
             const reminders = document.getElementById("notificationReminders");
             const reminderList = document.getElementById("notificationReminderList");
             const pendingRead = new Set();
             let notices = [];
+            let unreadChats = [];
             let inboxLoaded = false;
             let inboxError = "";
+            let messagesError = "";
+
+            function renderNotificationStatus() {
+                const error = inboxError || messagesError;
+                status.textContent = error || (inboxLoaded ? "No notifications yet." : "Loading notifications…");
+                status.hidden = !error && inboxLoaded && (notices.length > 0 || !reminders.hidden || !messages.hidden);
+            }
 
             function renderReminders() {
                 const assigned = sortTasksByDueDate(cloud.tasks.filter(task =>
@@ -324,15 +334,36 @@ document.addEventListener("DOMContentLoaded", async function () {
                     appendTaskOverdue(item, task);
                     return item;
                 }));
-                status.textContent = inboxError || (inboxLoaded ? "No notifications yet." : "Loading notifications…");
-                status.hidden = !inboxError && inboxLoaded && (assigned.length > 0 || notices.length > 0);
+                renderNotificationStatus();
             }
 
-            function renderNotifications() {
-                const unread = notices.filter(notice => !notice.read).length;
+            function renderBadge() {
+                const unread = notices.filter(notice => !notice.read).length
+                    + unreadChats.reduce((total, chat) => total + chat.count, 0);
                 badge.textContent = unread;
                 badge.hidden = unread === 0;
                 bell.setAttribute("aria-label", unread ? `Notifications (${unread} unread)` : "Notifications");
+            }
+
+            function renderUnreadMessages() {
+                messages.hidden = unreadChats.length === 0;
+                messageList.replaceChildren(...unreadChats.map(chat => {
+                    const item = document.createElement("li");
+                    const link = document.createElement("a");
+                    const name = chat.type === "direct"
+                        ? memberFor(chat.memberIds.find(id => id !== meId))?.name || "Direct message"
+                        : chat.name || "Household chat";
+                    link.href = `messages.html?chat=${encodeURIComponent(chat.id ?? "")}`;
+                    link.textContent = `${name} (${chat.count} unread)`;
+                    item.append(link);
+                    return item;
+                }));
+                renderBadge();
+                renderNotificationStatus();
+            }
+
+            function renderNotifications() {
+                renderBadge();
                 list.replaceChildren(...notices.map(notice => {
                     const row = document.createElement("li");
                     const text = document.createElement("p");
@@ -372,7 +403,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                 markVisibleRead();
             });
             bell.disabled = false;
-            const unsubscribe = cloud.watchNotifications(50, items => {
+            const stopNotifications = cloud.watchNotifications?.(50, items => {
                 notices = items;
                 inboxLoaded = true;
                 inboxError = "";
@@ -384,19 +415,33 @@ document.addEventListener("DOMContentLoaded", async function () {
                 inboxError = "Could not load completion notifications. Reload to try again.";
                 renderReminders();
             });
+            const stopUnreadMessages = cloud.watchUnreadMessages?.(chats => {
+                unreadChats = chats;
+                renderUnreadMessages();
+            }, error => {
+                console.error("Could not load unread messages.", error);
+                messagesError = "Could not load unread messages. Reload to try again.";
+                renderNotificationStatus();
+            });
+            if (!stopNotifications) inboxLoaded = true;
             renderReminders();
             window.addEventListener("roomie:tasks-updated", renderReminders);
             window.addEventListener("roomie:members-updated", renderNotifications);
+            window.addEventListener("roomie:members-updated", renderUnreadMessages);
             window.addEventListener("roomie:members-updated", renderReminders);
             cloud.stop.push(() => {
-                unsubscribe();
+                stopNotifications?.();
+                stopUnreadMessages?.();
                 window.removeEventListener("roomie:tasks-updated", renderReminders);
                 window.removeEventListener("roomie:members-updated", renderNotifications);
+                window.removeEventListener("roomie:members-updated", renderUnreadMessages);
                 window.removeEventListener("roomie:members-updated", renderReminders);
             });
         }
 
-        if (window.roomieCloud.watchNotifications) initNotifications(window.roomieCloud);
+        if (window.roomieCloud.watchNotifications || window.roomieCloud.watchUnreadMessages) {
+            initNotifications(window.roomieCloud);
+        }
 
         // Display user information
         const profileAvatar = document.getElementById("profileAvatar");
@@ -2795,12 +2840,17 @@ document.addEventListener("DOMContentLoaded", async function () {
         const addMemberButton = document.getElementById("addMemberButton");
         const memberEmail = document.getElementById("memberEmail");
         const familyMessage = document.getElementById("familyMessage");
+        const openRemoveMember = document.getElementById("openRemoveMember");
         const removeMemberDialog = document.getElementById("removeMemberDialog");
         const removeMemberText = document.getElementById("removeMemberText");
+        const removeMemberPicker = document.getElementById("removeMemberPicker");
+        const removeMemberSelect = document.getElementById("removeMemberSelect");
         const removeMemberError = document.getElementById("removeMemberError");
         const cancelRemoveMember = document.getElementById("cancelRemoveMember");
         const confirmRemoveMember = document.getElementById("confirmRemoveMember");
         let memberToRemove = null;
+        let removingMember = false;
+        const isCircleHead = cloud.headId === meId;
         let familyMembers = cloud.members.length
             ? [...cloud.members]
             : [...householdData.family];
@@ -2808,6 +2858,39 @@ document.addEventListener("DOMContentLoaded", async function () {
         function showFamilyMessage(message) {
             familyMessage.textContent = message;
             familyMessage.hidden = false;
+        }
+
+        function renderRemovalChoices() {
+            const otherMembers = familyMembers.filter(member => member.id !== meId);
+            const selected = removeMemberSelect.value;
+            const placeholder = new Option("Select a member", "");
+            placeholder.disabled = true;
+            removeMemberSelect.replaceChildren(placeholder, ...otherMembers.map(member => new Option(member.name, member.id)));
+            removeMemberSelect.value = otherMembers.some(member => member.id === selected) ? selected : "";
+            const empty = otherMembers.length === 0;
+            removeMemberPicker.hidden = empty;
+            confirmRemoveMember.hidden = empty;
+            confirmRemoveMember.disabled = removingMember || !removeMemberSelect.value;
+            cancelRemoveMember.textContent = empty ? "Close" : "Cancel";
+            removeMemberText.textContent = empty
+                ? "Your circle has only you right now. You can remove members here after they join."
+                : "Choose the member to remove. They’ll lose access to this household.";
+        }
+
+        function openMemberRemoval(member = null) {
+            memberToRemove = member;
+            removeMemberError.hidden = true;
+            if (member) {
+                removeMemberPicker.hidden = true;
+                confirmRemoveMember.hidden = false;
+                confirmRemoveMember.disabled = false;
+                cancelRemoveMember.textContent = "Cancel";
+                removeMemberText.textContent = `Remove ${member.name} from your family circle? They’ll lose access to the household.`;
+            } else {
+                removeMemberSelect.value = "";
+                renderRemovalChoices();
+            }
+            removeMemberDialog.showModal();
         }
 
         function renderFamilyMembers() {
@@ -2836,18 +2919,13 @@ document.addEventListener("DOMContentLoaded", async function () {
                     info.append(role);
                 }
                 card.append(avatar, info);
-                if (cloud.headId === meId && member.id !== meId) {
+                if (isCircleHead && member.id !== meId) {
                     const remove = document.createElement("button");
                     remove.className = "task-action-button task-detail-delete family-remove-member";
                     remove.type = "button";
                     remove.textContent = "Remove";
                     remove.setAttribute("aria-label", `Remove ${member.name}`);
-                    remove.addEventListener("click", () => {
-                        memberToRemove = member;
-                        removeMemberText.textContent = `Remove ${member.name} from your family circle? They’ll lose access to the household.`;
-                        removeMemberError.hidden = true;
-                        removeMemberDialog.showModal();
-                    });
+                    remove.addEventListener("click", () => openMemberRemoval(member));
                     card.append(remove);
                 }
                 familyList.append(card);
@@ -2856,27 +2934,37 @@ document.addEventListener("DOMContentLoaded", async function () {
 
         renderFamilyMembers();
 
+        openRemoveMember.hidden = !isCircleHead;
+        openRemoveMember.addEventListener("click", () => openMemberRemoval());
+        removeMemberSelect.addEventListener("change", () => {
+            confirmRemoveMember.disabled = removingMember || !removeMemberSelect.value;
+        });
         removeMemberDialog.addEventListener("cancel", event => {
-            if (confirmRemoveMember.disabled) event.preventDefault();
+            if (removingMember) event.preventDefault();
         });
         confirmRemoveMember.addEventListener("click", async () => {
-            if (!memberToRemove || confirmRemoveMember.disabled) return;
-            const member = memberToRemove;
+            if (!isCircleHead || removingMember || confirmRemoveMember.disabled) return;
+            const member = memberToRemove || familyMembers.find(item => item.id === removeMemberSelect.value);
+            if (!member || member.id === meId) return;
             removeMemberError.hidden = true;
+            removingMember = true;
             cancelRemoveMember.disabled = true;
             confirmRemoveMember.disabled = true;
+            removeMemberSelect.disabled = true;
             try {
                 await cloud.removeMember(member.id);
                 removeMemberDialog.close();
                 showFamilyMessage(`${member.name} was removed from your family circle.`);
-                addMemberButton.focus();
+                openRemoveMember.focus();
             } catch (error) {
                 console.error("Could not remove the household member.", error);
                 removeMemberError.textContent = "Could not remove this member. Please try again.";
                 removeMemberError.hidden = false;
             } finally {
+                removingMember = false;
                 cancelRemoveMember.disabled = false;
                 confirmRemoveMember.disabled = false;
+                removeMemberSelect.disabled = false;
             }
         });
 
@@ -2901,6 +2989,7 @@ document.addEventListener("DOMContentLoaded", async function () {
             familyMembers = [...cloud.members];
             householdData.family = familyMembers;
             renderFamilyMembers();
+            if (removeMemberDialog.open && !memberToRemove && !removingMember) renderRemovalChoices();
         });
     }
 

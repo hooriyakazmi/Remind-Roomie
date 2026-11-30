@@ -4,8 +4,15 @@ import { offerLegacyImport, syncAccountCalendar } from "./legacy-import.js";
 import { onAuthStateChanged, signOut, updateProfile } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-auth.js";
 import { doc, getDoc, onSnapshot } from "https://www.gstatic.com/firebasejs/12.5.0/firebase-firestore.js";
 
+// function reportError(error) {
+//   console.error("Could not synchronize household data.", error);
 function reportError(error) {
-  console.error("Could not synchronize household data.", error);
+  console.group("FIREBASE PERMISSION DEBUG");
+  console.error("Error code:", error.code);
+  console.error("Error message:", error.message);
+  console.error("Full error:", error);
+  console.trace("Where the error was reported");
+  console.groupEnd();
   let notice = document.getElementById("appStatus");
   if (!notice) {
     notice = document.createElement("p");

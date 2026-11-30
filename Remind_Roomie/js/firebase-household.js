@@ -5,6 +5,7 @@ import {
   deleteDoc,
   deleteField,
   doc,
+  documentId,
   getDoc,
   limit,
   onSnapshot,
@@ -13,6 +14,7 @@ import {
   runTransaction,
   serverTimestamp,
   setDoc,
+  startAfter,
   updateDoc,
   where,
   writeBatch
@@ -271,6 +273,78 @@ export function createHouseholdCloud(householdId, user, onError, headId) {
     return onSnapshot(recent, snapshot => {
       callback(snapshot.docs.map(message => ({ ...message.data(), id: message.id })).reverse());
     }, onMessageError);
+  };
+  const readPath = ["households", householdId, "messageReaders", user.uid, "conversations"];
+  const readKey = chatId => chatId === null ? "household" : `chat:${chatId}`;
+  cloud.markMessagesRead = (chatId, { createdAt, id: messageId }) => runTransaction(db, async transaction => {
+    const ref = doc(db, ...readPath, readKey(chatId));
+    const previous = (await transaction.get(ref)).data();
+    if (!previous || previous.createdAt < createdAt
+      || (previous.createdAt.isEqual(createdAt) && previous.messageId < messageId)) {
+      transaction.set(ref, { createdAt, messageId });
+    }
+  });
+  cloud.watchUnreadMessages = (callback, onUnreadError) => {
+    const active = new Map();
+    let positions;
+    let conversations = [{ id: null, type: "household" }];
+
+    function publish() {
+      callback(conversations.flatMap(chat => {
+        const count = active.get(chat.id)?.count;
+        return count ? [{ ...chat, count }] : [];
+      }));
+    }
+
+    function sync() {
+      if (!positions) return;
+      const ids = new Set(conversations.map(chat => chat.id));
+      for (const [id, entry] of active) {
+        if (ids.has(id)) continue;
+        entry.stop();
+        active.delete(id);
+      }
+      for (const id of ids) {
+        const position = positions.get(readKey(id));
+        const previous = active.get(id);
+        if (previous && previous.position?.messageId === position?.messageId
+          && (!position || previous.position.createdAt.isEqual(position.createdAt))) continue;
+        previous?.stop();
+        const entry = { position, count: previous?.count ?? 0 };
+        active.set(id, entry);
+        const order = [orderBy("createdAt"), orderBy(documentId())];
+        if (position) order.push(startAfter(position.createdAt, position.messageId));
+        entry.stop = onSnapshot(query(messageCollection(id), ...order), snapshot => {
+          entry.count = snapshot.docs.filter(doc => {
+            const { senderId, createdAt } = doc.data();
+            return senderId !== user.uid && createdAt;
+          }).length;
+          publish();
+        }, error => {
+          entry.count = 0;
+          publish();
+          onUnreadError(error);
+        });
+      }
+      publish();
+    }
+
+    const stopPositions = onSnapshot(collection(db, ...readPath), { includeMetadataChanges: true }, snapshot => {
+      // A partial offline cache can omit read positions from other devices.
+      if (snapshot.metadata.fromCache && !positions) return;
+      positions = new Map(snapshot.docs.map(item => [item.id, item.data()]));
+      sync();
+    }, onUnreadError);
+    const stopChats = cloud.watchChats(chats => {
+      conversations = [{ id: null, type: "household" }, ...chats.filter(chat => chat.createdAt !== null)];
+      sync();
+    }, onUnreadError);
+    return () => {
+      stopChats();
+      stopPositions();
+      active.forEach(entry => entry.stop());
+      active.clear();
+    };
   };
   cloud.sendMessage = async (chatId, text) => {
     const message = text.trim();

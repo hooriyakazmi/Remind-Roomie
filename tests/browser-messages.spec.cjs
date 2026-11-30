@@ -15,6 +15,7 @@ test.beforeEach(async ({ context }) => {
       const me = members.find(member => member.id === uid);
       const chatsKey = 'test:chats';
       const messageKey = id => id ? 'test:messages:' + id : 'test:household-messages';
+      const readKey = id => 'test:read:' + uid + ':' + (id ?? 'household');
       const read = key => JSON.parse(localStorage.getItem(key) || '[]');
       const write = (key, value) => {
         localStorage.setItem(key, JSON.stringify(value));
@@ -53,6 +54,20 @@ test.beforeEach(async ({ context }) => {
             ...message, createdAt: { toDate: () => new Date(message.createdAt) }
           }))));
         },
+        watchUnreadMessages(onUnread) {
+          return subscribe(() => {
+            const chats = [{ id: null, type: 'household' }, ...read(chatsKey).filter(chat => chat.memberIds.includes(uid))];
+            onUnread(chats.flatMap(chat => {
+              const messages = read(messageKey(chat.id));
+              const readIndex = messages.findIndex(message => message.id === localStorage.getItem(readKey(chat.id)));
+              const count = messages.slice(readIndex + 1).filter(message => message.senderId !== uid).length;
+              return count ? [{ ...chat, count }] : [];
+            }));
+          });
+        },
+        async markMessagesRead(id, message) {
+          localStorage.setItem(readKey(id), message.id);
+        },
         async sendMessage(id, text) {
           if (window.failSend) throw new Error('Offline');
           const messages = read(messageKey(id));
@@ -63,6 +78,53 @@ test.beforeEach(async ({ context }) => {
       window.roomieHouseholdReady = Promise.resolve(window.roomieCloud);
     `
   }));
+});
+
+test('the Home bell shows a red count for unread incoming messages and links to each chat', async ({ context, page }) => {
+  const sender = await context.newPage();
+  const otherMember = await context.newPage();
+  await page.goto('/index.html?as=alice');
+  await otherMember.goto('/index.html?as=cara');
+  const badge = page.locator('#notificationBadge');
+  await expect(badge).toBeHidden();
+
+  await sender.goto('/messages.html?as=bob');
+  async function send(text) {
+    const input = sender.getByRole('textbox', { name: 'Message' });
+    await input.fill(text);
+    await sender.getByRole('button', { name: 'Send' }).click();
+    await expect(input).toHaveValue('');
+    await expect(sender.locator('#messageList').getByText(text, { exact: true })).toBeVisible();
+  }
+  await sender.getByRole('button', { name: 'Alice', exact: true }).click();
+  await send('A private message');
+  await send('Another private message');
+  await sender.getByRole('button', { name: 'Back to Messages' }).click();
+  await sender.getByRole('button', { name: 'Household chat', exact: true }).click();
+  await send('A household message');
+
+  await expect(badge).toHaveText('3');
+  await expect(badge).toHaveCSS('background-color', 'rgb(180, 35, 24)');
+  await expect(otherMember.locator('#notificationBadge')).toHaveText('1');
+  await page.getByRole('button', { name: 'Notifications (3 unread)' }).click();
+  const notifications = page.getByRole('dialog', { name: 'Notifications' });
+  await expect(notifications.getByRole('link', { name: 'Household chat (1 unread)' })).toBeVisible();
+  await notifications.getByRole('link', { name: 'Bob (2 unread)' }).click();
+  await expect(page.getByRole('heading', { name: 'Bob', exact: true })).toBeVisible();
+  await expect(page.locator('#messageList').getByText('Another private message', { exact: true })).toBeVisible();
+
+  // The same browser mock persists read state across pages, like Firestore.
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('test:read:alice:direct-alice-bob'))).toBe('1');
+  await page.getByRole('button', { name: 'Back to Messages' }).click();
+  await page.getByRole('link', { name: 'Home' }).click();
+  await page.getByRole('button', { name: 'Notifications (1 unread)' }).click();
+  await notifications.getByRole('link', { name: 'Household chat (1 unread)' }).click();
+  await expect(page.locator('#messageList').getByText('A household message', { exact: true })).toBeVisible();
+  await expect.poll(() => page.evaluate(() => localStorage.getItem('test:read:alice:household'))).toBe('0');
+  await page.getByRole('button', { name: 'Back to Messages' }).click();
+  await page.getByRole('link', { name: 'Home' }).click();
+  await expect(page.getByRole('button', { name: 'Notifications', exact: true })).toBeEnabled();
+  await expect(badge).toBeHidden();
 });
 
 test('Home profile opens Settings and the Messages tab preserves live household chat', async ({ context, page }) => {

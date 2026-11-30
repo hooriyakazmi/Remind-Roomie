@@ -71,6 +71,8 @@ function mockFirestore() {
     },
     query: (ref, ...constraints) => ({ ref, constraints }),
     orderBy: (field, direction) => ({ field, direction }),
+    documentId: () => '__name__',
+    startAfter: (...values) => ({ after: values }),
     limit: count => ({ count }),
     where: (field, operator, value) => ({ field, operator, value }),
     writeBatch: () => {
@@ -145,6 +147,47 @@ test('direct chats use one ID for both participants and isolate subscriptions an
   await bob.sendMessage(chat.id, 'Private reply');
   assert.equal(fake.writes.at(-1).ref, path + '/messages');
   assert.equal(fake.writes.at(-1).data.senderId, 'bob');
+});
+
+test('unread message listeners use the saved position and count only incoming messages', async () => {
+  const fake = mockFirestore();
+  const api = await loadModule('firebase-household.js', fake.sdk, { window: { householdData: {} } });
+  const cloud = api.createHouseholdCloud('home', { uid: 'bob' }, () => {});
+  const start = fake.listeners.length;
+  const reports = [];
+  const inbox = 'households/home/messageReaders/bob/conversations';
+  const stop = cloud.watchUnreadMessages(chats => reports.push(chats), assert.fail);
+  const [positions, chats] = fake.listeners.slice(start);
+  assert.equal(positions.ref, inbox);
+  assert.equal(chats.ref.ref, 'households/home/chats');
+
+  const time = seconds => ({ valueOf: () => seconds, isEqual: other => Number(other) === seconds });
+  const readPosition = { createdAt: time(5), messageId: 'seen' };
+  const snapshotDoc = (id, data) => ({ id, data: () => data });
+  chats.next({ docs: [snapshotDoc('private', { type: 'direct', memberIds: ['bob', 'alice'] })] });
+  positions.next({ metadata: { fromCache: false }, docs: [snapshotDoc('chat:private', readPosition)] });
+  const [householdMessages, privateMessages] = fake.listeners.slice(start + 2);
+  assert.equal(privateMessages.ref.ref, 'households/home/chats/private/messages');
+  assert.equal(privateMessages.ref.constraints.at(-1).after[0], readPosition.createdAt);
+  assert.equal(privateMessages.ref.constraints.at(-1).after[1], 'seen');
+  privateMessages.next({ docs: [
+    snapshotDoc('incoming', { senderId: 'alice', createdAt: time(6) }),
+    snapshotDoc('own', { senderId: 'bob', createdAt: time(7) })
+  ] });
+  householdMessages.next({ docs: [snapshotDoc('another', { senderId: 'cara', createdAt: time(8) })] });
+  assert.equal(reports.at(-1).map(chat => chat.count).join(','), '1,1');
+  const readPath = inbox + '/chat:private';
+  fake.stored.set(readPath, readPosition);
+  await cloud.markMessagesRead('private', { createdAt: time(6), id: 'incoming' });
+  await cloud.markMessagesRead('private', { createdAt: time(5), id: 'seen' });
+  assert.equal(fake.stored.get(readPath).messageId, 'incoming');
+  positions.next({ metadata: { fromCache: false }, docs: [snapshotDoc('chat:private', fake.stored.get(readPath))] });
+  const remainingMessages = fake.listeners.at(-1);
+  assert.equal(remainingMessages.ref.constraints.at(-1).after[1], 'incoming');
+  remainingMessages.next({ docs: [] });
+  assert.equal(reports.at(-1).map(chat => chat.id ?? 'household').join(','), 'household');
+  stop();
+  assert.equal(fake.stopped(), 5);
 });
 
 test('task writes preserve scheduling, status and completion; listener forwards errors', async () => {

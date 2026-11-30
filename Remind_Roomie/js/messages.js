@@ -66,6 +66,7 @@ export function initMessages(cloud) {
     let openingDirect = null;
     let activeChat = null;
     let inboxOrigin = null;
+    let requestedChat = new URLSearchParams(location.search).get("chat");
 
     function memberName(id) {
         return cloud.members.find(member => member.id === id)?.name || "Roommate";
@@ -119,6 +120,7 @@ export function initMessages(cloud) {
     }
 
     function openChat(chat) {
+        requestedChat = null;
         activeChat = chat;
         creatingGroup = null;
         openingDirect = null;
@@ -300,6 +302,7 @@ export function initMessages(cloud) {
     }
 
     newGroup.addEventListener("click", () => {
+        requestedChat = null;
         inboxOrigin = newGroup;
         openingDirect = null;
         newChatForm.reset();
@@ -343,12 +346,15 @@ export function initMessages(cloud) {
 
     renderInbox();
     syncPreviews();
+    if (requestedChat === "") openChat(HOUSEHOLD_CHAT);
     const stopInbox = cloud.watchChats(next => {
         chats = next;
         inboxStatus.hidden = true;
         newGroup.disabled = false;
         renderInbox();
         syncPreviews();
+        const requested = chats.find(chat => chat.id === requestedChat);
+        if (requested) openChat(requested);
     }, error => {
         console.error("Could not load conversations.", error);
         inboxStatus.textContent = "Could not load private conversations. Reload to try again.";
@@ -454,6 +460,27 @@ function createMessageThread(cloud) {
         errorNotice.hidden = !draft.error;
     }
 
+    function latestSavedMessage(view) {
+        return view.messages.findLast(message => message.createdAt);
+    }
+
+    async function markOpenChatRead() {
+        const view = active;
+        if (!view?.ready || view.savingRead || document.visibilityState !== "visible" || !cloud.markMessagesRead) return;
+        const latest = latestSavedMessage(view);
+        if (!latest || latest.id === view.lastReadId) return;
+        view.savingRead = true;
+        try {
+            await cloud.markMessagesRead(view.id, latest);
+            view.lastReadId = latest.id;
+        } catch (error) {
+            console.error("Could not mark messages as read.", error);
+        } finally {
+            view.savingRead = false;
+            if (active === view && latestSavedMessage(view)?.id !== latest.id) markOpenChatRead();
+        }
+    }
+
     function watchMessages(view) {
         view.stop?.();
         view.stop = cloud.watchMessages(view.id, view.count + 1, snapshot => {
@@ -470,6 +497,7 @@ function createMessageThread(cloud) {
             const latest = view.messages.at(-1);
             const prepended = view.messages.findIndex(message => message.id === previousFirst) > 0;
             renderMessages(!previousLast || (latest?.id !== previousLast && latest?.senderId === cloud.user.uid), prepended);
+            markOpenChatRead();
         }, error => {
             if (active !== view) return;
             console.error("Could not load messages.", error);
@@ -539,6 +567,7 @@ function createMessageThread(cloud) {
 
     function close() {
         extrasPanel.hidePopover();
+        document.removeEventListener("visibilitychange", markOpenChatRead);
         active?.stop?.();
         active = null;
     }
@@ -555,6 +584,7 @@ function createMessageThread(cloud) {
             older.hidden = true;
             list.replaceChildren();
             renderComposer();
+            document.addEventListener("visibilitychange", markOpenChatRead);
             watchMessages(active);
         },
         close,

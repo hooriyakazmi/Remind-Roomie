@@ -5,7 +5,8 @@ const path = require('node:path');
 const { initializeTestEnvironment, assertSucceeds, assertFails } = require('@firebase/rules-unit-testing');
 const {
   doc, collection, getDoc, getDocs, setDoc, updateDoc, deleteDoc,
-  query, where, writeBatch, serverTimestamp, Timestamp, setLogLevel, deleteField, onSnapshot
+  query, where, writeBatch, serverTimestamp, Timestamp, setLogLevel, deleteField, onSnapshot,
+  documentId, orderBy, startAfter
 } = require('firebase/firestore');
 
 // Refuse to run against production. The CLI supplies this only inside emulators:exec.
@@ -60,6 +61,30 @@ beforeEach(async () => {
   });
 });
 after(async () => { if (env) await env.cleanup(); });
+
+test('message read positions are private and advance past messages with the same timestamp', async () => {
+  const createdAt = Timestamp.fromMillis(1000);
+  await seed({
+    'users/bob': profile('bob', 'home'),
+    'households/home/messages/first': { createdAt, senderId: 'bob', text: 'First' },
+    'households/home/messages/second': { createdAt, senderId: 'bob', text: 'Second' }
+  });
+  const positions = (db, uid = 'alice') => collection(db, 'households', 'home', 'messageReaders', uid, 'conversations');
+  const alice = client('alice');
+  const position = doc(positions(alice), 'household');
+  await assertSucceeds(setDoc(position, { createdAt, messageId: 'first' }));
+  await assertSucceeds(getDocs(positions(alice)));
+  await assertFails(getDocs(positions(client('bob'))));
+  await assertFails(getDocs(positions(client('eve'), 'eve')));
+  await assertFails(updateDoc(doc(positions(client('bob')), 'household'), { messageId: 'second' }));
+  const messages = collection(alice, 'households', 'home', 'messages');
+  const unread = await assertSucceeds(getDocs(query(messages, orderBy('createdAt'), orderBy(documentId()), startAfter(createdAt, 'first'))));
+  assert.deepEqual(unread.docs.map(message => message.id), ['second']);
+  await assertSucceeds(updateDoc(position, { messageId: 'second' }));
+  await assertFails(updateDoc(position, { messageId: 'first' }));
+  await assertFails(updateDoc(position, { extra: true }));
+  await assertFails(deleteDoc(position));
+});
 
 test('household chat permits members to read and send only their own valid messages', async () => {
   await seed({ 'users/bob': profile('bob', 'home') });
