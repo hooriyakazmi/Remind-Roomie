@@ -2096,8 +2096,6 @@ document.addEventListener("DOMContentLoaded", async function () {
     const taskRequestsSection = document.getElementById("taskRequestsSection");
 
     if (taskRequests) {
-        const taskResponsesSection = document.getElementById("taskResponsesSection");
-        const taskResponses = document.getElementById("taskResponses");
         const responseDrafts = new Map();
         const taskListView = document.getElementById("taskListView");
         const taskDetailView = document.getElementById("taskDetailView");
@@ -2441,7 +2439,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
                 const help = document.createElement("p");
                 help.className = "form-help task-response-help";
-                help.textContent = `Your explanation will be sent to ${nameOf(task.assignedById || task.assignedBy) || "the person who assigned this task"} in Task responses.`;
+                help.textContent = `Your explanation will be sent to ${nameOf(task.assignedById || task.assignedBy) || "the person who assigned this task"}.`;
                 form.append(reasonLabel, help);
             }
             const error = document.createElement("p");
@@ -2500,38 +2498,6 @@ document.addEventListener("DOMContentLoaded", async function () {
                 renderTasks();
             });
             return form;
-        }
-
-        function renderResponses(tasks) {
-            taskResponses.replaceChildren();
-            const notes = tasks.flatMap(task => Object.entries(task.responses || {})
-                .filter(([, note]) => note?.recipientId === meId && ["accepted", "rejected", "rescheduled"].includes(note.action))
-                .map(([id, note]) => ({ ...note, id, task })));
-            const sentAt = note => note.createdAt?.toMillis?.() || (note.createdAt?.seconds || 0) * 1000;
-            notes.sort((a, b) => sentAt(b) - sentAt(a));
-            taskResponsesSection.hidden = notes.length === 0;
-            notes.forEach(note => {
-                const card = document.createElement("article");
-                card.className = "task-response-card";
-                const title = document.createElement("h3");
-                const verb = note.action === "accepted" ? "accepted"
-                    : note.action === "rejected" ? "rejected" : "rescheduled";
-                title.textContent = `${nameOf(note.senderId)} ${verb} “${note.task.title}”`;
-                card.append(title);
-                if (note.reason) {
-                    const reason = document.createElement("p");
-                    reason.className = "task-response-text";
-                    reason.textContent = note.reason;
-                    card.append(reason);
-                }
-                if (note.action === "rescheduled") {
-                    const schedule = document.createElement("p");
-                    schedule.className = "task-due";
-                    schedule.textContent = `New schedule: ${displayDueDate(note)}`;
-                    card.append(schedule);
-                }
-                taskResponses.append(card);
-            });
         }
 
         function openTask(id) {
@@ -2679,8 +2645,8 @@ document.addEventListener("DOMContentLoaded", async function () {
             feedbackTitle.textContent = accepted ? "Task accepted!" : rescheduled ? "Task rescheduled" : "Task declined";
             const recipient = nameOf(feedback.recipientId);
             feedbackMessage.textContent = accepted
-                ? `Your acceptance was sent to ${recipient} in Task responses. ${feedback.task.title} is now in Your Tasks.`
-                : `Your explanation was sent to ${recipient} in Task responses.`;
+                ? `Your acceptance was sent to ${recipient}. ${feedback.task.title} is now in Your Tasks.`
+                : `Your explanation was sent to ${recipient}.`;
             feedbackTaskCard.replaceChildren(createTaskSummary({
                 ...feedback.task,
                 status: accepted ? "accepted" : rescheduled ? "requested" : "rejected"
@@ -2697,7 +2663,6 @@ document.addEventListener("DOMContentLoaded", async function () {
             allTasksList.replaceChildren();
             pastTasksList.replaceChildren();
             const tasks = allTasks();
-            renderResponses(tasks);
             const pastTasks = tasks.filter(task =>
                 task.status === "completed" && isTaskPastDue(task)
             );

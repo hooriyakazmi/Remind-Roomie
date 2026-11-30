@@ -693,16 +693,6 @@ button {
 .task-response-reason,
 .task-response-help,
 .task-response-error { grid-column: 1 / -1; }
-.task-response-card {
-    margin: 10px 0;
-    padding: 14px;
-    border: 1px solid #d6ddda;
-    border-radius: 12px;
-    background: white;
-}
-.task-response-card h3 { font-size: 14px; margin-bottom: 8px; }
-.task-response-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
-.task-response-card .task-due { margin-top: 8px; }
 
 .task-action-button {
     min-height: 32px;
@@ -849,6 +839,14 @@ button {
     color: #17675b;
     font-size: 13px;
     font-weight: 700;
+}
+
+.task-assignee-options .assignee-add-all {
+    justify-self: end;
+    padding: 6px 10px;
+    border: 1px solid #17675b;
+    border-radius: 8px;
+    background: #ffffff;
 }
 
 .assignee-add-all:focus-visible {

@@ -41,7 +41,10 @@ test('task assignment starts with everyone unchecked and Add all selects the hou
   const assignees = page.locator('#taskAssigneeOptions input[type="checkbox"]');
   await expect(assignees).toHaveCount(3);
   expect(await assignees.evaluateAll(inputs => inputs.map(input => input.checked))).toEqual([false, false, false]);
-  await page.locator('#taskAssigneeOptions').getByRole('button', { name: 'Add all' }).click();
+  const addAll = page.locator('#taskAssigneeOptions').getByRole('button', { name: 'Add all' });
+  await expect(addAll).toHaveCSS('justify-self', 'end');
+  await expect(addAll).toHaveCSS('border-top-style', 'solid');
+  await addAll.click();
   expect(await assignees.evaluateAll(inputs => inputs.map(input => input.checked))).toEqual([true, true, true]);
 });
 
