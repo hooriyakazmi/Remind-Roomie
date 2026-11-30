@@ -486,6 +486,31 @@ test('personal events are readable by housemates and editable only by their crea
   await assertSucceeds(deleteDoc(ref));
 });
 
+test('shared event participants can store self-removal privately, but cannot remove others', async () => {
+  await seed({ 'users/cara': profile('cara', 'home') });
+  const alice = client('alice');
+  const bob = client('bob');
+  const cara = client('cara');
+  const removal = (db, uid = 'bob', id = 'event') => doc(db, 'users', uid, 'eventRemovals', id);
+  const payload = { householdId: 'home', eventId: 'event', removedAt: serverTimestamp() };
+  await setDoc(eventRef(alice), event());
+  await createInvite();
+  await join(bob);
+
+  await assertSucceeds(setDoc(removal(bob), payload));
+  assert.equal((await assertSucceeds(getDoc(removal(bob)))).data().eventId, 'event');
+  await assertSucceeds(getDocs(collection(bob, 'users/bob/eventRemovals')));
+  await assertSucceeds(setDoc(removal(alice, 'alice'), payload));
+  await assertFails(getDoc(removal(alice, 'bob')));
+  await assertFails(getDocs(collection(alice, 'users/bob/eventRemovals')));
+  await assertFails(setDoc(removal(alice, 'bob'), payload));
+  await assertFails(setDoc(removal(cara, 'cara'), payload));
+  await assertFails(setDoc(removal(bob, 'alice'), payload));
+  await assertFails(setDoc(removal(bob, 'bob', 'wrong-id'), payload));
+  await assertFails(updateDoc(removal(bob), { eventId: 'other' }));
+  await assertFails(deleteDoc(removal(bob)));
+});
+
 test('legacy import batch matches legacy-import.js and markers cannot be overwritten or accessed by others', async () => {
   const db = client('alice');
   const marker = doc(db, 'users/alice/imports/home');

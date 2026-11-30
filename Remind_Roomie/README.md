@@ -129,7 +129,7 @@ The included **Firestore rules update is required before using live name changes
 
 On a requested task, **Reject** opens an explanation box; **Reschedule** opens a new date/time and explanation box. A reason (1–1000 characters after trimming) is required before **Send rejection** or **Save new time** can be submitted. Cancel makes no changes. Failed sends retain the reason and chosen schedule for retry; realtime task/member updates also preserve the draft.
 
-Responses appear in **Tasks → Task responses** for the person who assigned the task, using their account ID. The explanation includes who responded and, for rescheduling, the new due date/time. Prior responses remain available after later updates and page reloads. This is in-app delivery through the existing Firestore task listener. Responses follow the task's existing household access rules.
+Response actions update the task and save response history through the existing Firestore task listener. The task page does not display a separate response history section. Responses follow the task's existing household access rules.
 
 `respondToTask()` reads the current task and assigner's profile in a Firestore transaction, checks that the sender is an assignee and the task is still awaiting a response, then atomically saves the task change and `responses.{responseId}`. Each response stores `action`, `reason`, `senderId`, `recipientId`, the server `createdAt`, and old/new schedule values. Rescheduling keeps the request pending, matching the existing acceptance flow. Legacy tasks resolve the assigner using an unambiguous current/former name and save the resolved UID; an unidentified or departed assigner produces an error without changing the task.
 

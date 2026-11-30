@@ -8,7 +8,11 @@ const cases = [
 // No test connects to Firebase or writes live data. Intercept the cloud adapter.
 const readyCloud = `
   window.householdData.user = {name:'Alice',initials:'A',greeting:'Welcome back!'};
-  window.householdData.family = [{id:'alice',name:'Alice',initials:'A',role:'You'}];
+  window.householdData.family = [
+    {id:'alice',name:'Alice',initials:'A',role:'You'},
+    {id:'bob',name:'Bob',initials:'B',role:'Roommate'},
+    {id:'carol',name:'Carol',initials:'C',role:'Roommate'}
+  ];
   window.householdData.tasks = [];
   window.householdData.calendar = {personal:[],housemates:[],shared:[]};
   window.roomieCloud = {
@@ -27,6 +31,21 @@ const readyCloud = `
 test.beforeEach(async ({ page }) => {
   await page.route('https://cdnjs.cloudflare.com/**', route => route.abort());
   await page.route('https://www.gstatic.com/**', route => route.abort());
+});
+
+test('task assignment starts with everyone unchecked and Add all selects the household', async ({ page }) => {
+  await page.route('**/js/firebase-app.js', route => route.fulfill({ contentType:'application/javascript', body:readyCloud }));
+  await page.goto('/tasks.html');
+  await expect.poll(() => page.evaluate(() => window.roomieAppState)).toBe('ready');
+  await page.locator('#openAddTask').click();
+  const assignees = page.locator('#taskAssigneeOptions input[type="checkbox"]');
+  await expect(assignees).toHaveCount(3);
+  expect(await assignees.evaluateAll(inputs => inputs.map(input => input.checked))).toEqual([false, false, false]);
+  const addAll = page.locator('#taskAssigneeOptions').getByRole('button', { name: 'Add all' });
+  await expect(addAll).toHaveCSS('justify-self', 'end');
+  await expect(addAll).toHaveCSS('border-top-style', 'solid');
+  await addAll.click();
+  expect(await assignees.evaluateAll(inputs => inputs.map(input => input.checked))).toEqual([true, true, true]);
 });
 
 for (const item of cases) {
@@ -70,6 +89,7 @@ for (const item of cases) {
     await page.locator(item.button).click();
     if (item.path === '/tasks.html') {
       await page.locator(item.field).fill('Wash dishes');
+      await page.locator('#taskAssigneeOptions').getByRole('button', {name:'Add all'}).click();
       await page.locator(item.form).getByRole('button', {name:'Assign task'}).click();
       await expect(page.locator(item.form)).toBeHidden();
       await expect(page.locator('#allTasks')).toBeHidden();
@@ -98,6 +118,7 @@ test.describe('task assignment date', () => {
     await page.goto('/tasks.html');
     await page.locator('#openAddTask').click();
     const form = page.locator('#addTaskForm');
+    await page.locator('#taskAssigneeOptions').getByRole('button', {name:'Add all'}).click();
     const date = form.getByLabel('Due date', { exact: true });
     await expect(date).toHaveAttribute('min', '2026-11-21');
     await page.locator('#newTaskTitle').fill('Wash dishes');

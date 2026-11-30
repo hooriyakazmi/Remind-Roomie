@@ -163,6 +163,19 @@ test('completing a task updates the assigner’s Home bell and opening it marks 
   await expect(notifications).toContainText('Bob completed “Wash dishes”.');
 });
 
+test('clicking the task card body toggles completion and its avatar opens details', async ({ context, page }) => {
+  const backend = await taskBackend(context, { status: 'accepted' });
+  await openTaskPage(page);
+  const card = page.locator('#yourTasks .task-list-card');
+  await card.locator('.task-list-details strong').click();
+  await expect.poll(() => backend.task.status).toBe('completed');
+  await expect(card.locator('.task-completion-toggle')).toBeChecked();
+  await expect(page.locator('#taskDetailView')).toBeHidden();
+  await card.locator('.task-avatar-details').click();
+  await expect(page.locator('#taskDetailView')).toBeVisible();
+  expect(backend.task.status).toBe('completed');
+});
+
 test('a completed task can be deleted from Past Tasks after confirmation', async ({ context, page }) => {
   const backend = await taskBackend(context, { status: 'completed', completed: true, date: '2020-11-12', dueDate: '2020-11-12' });
   const roommate = await context.newPage();
@@ -195,7 +208,7 @@ test('the creator can edit and delete an unfinished task assigned to another mem
   const assignee = await context.newPage();
   await openTaskPage(page, 'alice');
   await openTaskPage(assignee);
-  await page.getByRole('button', { name: 'All Tasks' }).click();
+  await page.getByRole('button', { name: 'All Household Tasks' }).click();
   await page.getByRole('button', { name: 'View task details: Wash dishes' }).click();
   await assignee.getByRole('button', { name: 'View task details: Wash dishes' }).click();
   await expect(assignee.getByRole('button', { name: 'Edit task' })).toHaveCount(0);
@@ -233,15 +246,14 @@ test('accepting sends a confirmation without an explanation', async ({ context, 
   await send.click();
   await expect(page.locator('#taskFeedbackTitle')).toHaveText('Task accepted!');
   await expect(page.locator('#taskFeedbackMessage')).toContainText('sent to Alice');
-  await expect(assigner.locator('#taskResponses')).toContainText('Bob accepted “Wash dishes”');
-  await expect(assigner.locator('#taskResponses .task-response-text')).toHaveCount(0);
+  await expect(assigner.locator('#taskResponsesSection')).toHaveCount(0);
   expect(backend.task.responses['response-1'].reason).toBe('');
   expect(backend.task.status).toBe('accepted');
 });
 
 // Browser checks use a mock delivery service. Actual atomic Firestore writes and
 // cross-household access are covered by the emulator tests.
-test('reject requires an explanation, supports cancel, and delivers safely to only the assigner inbox', async ({ context, page }) => {
+test('reject requires an explanation and updates the task safely', async ({ context, page }) => {
   const backend = await taskBackend(context);
   const assigner = await context.newPage();
   const other = await context.newPage();
@@ -264,13 +276,11 @@ test('reject requires an explanation, supports cancel, and delivers safely to on
   await page.getByRole('button', { name:'Send rejection' }).click();
   await expect(page.locator('#taskFeedbackTitle')).toHaveText('Task declined');
   await expect(page.locator('#taskFeedbackMessage')).toContainText('sent to Alice');
-  await expect(assigner.locator('#taskResponses')).toContainText('Bob rejected “Wash dishes”');
-  await expect(assigner.locator('#taskResponses .task-response-text')).toHaveText(explanation);
-  await expect(assigner.locator('#taskResponses img')).toHaveCount(0);
-  await expect(other.locator('#taskResponsesSection')).toBeHidden();
+  await expect(assigner.locator('#taskResponsesSection')).toHaveCount(0);
+  await expect(other.locator('#taskResponsesSection')).toHaveCount(0);
   expect(backend.task.status).toBe('rejected');
   await assigner.reload();
-  await expect(assigner.locator('#taskResponses')).toContainText('I am out of town.');
+  await expect(assigner.locator('#taskResponsesSection')).toHaveCount(0);
 });
 
 test('rescheduling sends the explanation and new schedule and retains earlier responses', async ({ context, page }) => {
@@ -284,17 +294,14 @@ test('rescheduling sends the explanation and new schedule and retains earlier re
   await page.getByLabel('Why are you rescheduling?').fill('My work shift changed.');
   await page.getByRole('button', { name:'Save new time' }).click();
   await expect(page.locator('#taskFeedbackTitle')).toHaveText('Task rescheduled');
-  await expect(assigner.locator('#taskResponses')).toContainText('My work shift changed.');
-  await expect(assigner.locator('#taskResponses')).toContainText('March 12');
+  await expect(assigner.locator('#taskResponsesSection')).toHaveCount(0);
   expect(backend.task.status).toBe('requested');
   expect(backend.task.time).toBe('14:00');
   await page.getByRole('button', { name:'Back to Tasks' }).click();
   await page.getByRole('button', { name:'Reject', exact:true }).click();
   await page.getByLabel('Why are you rejecting this task?').fill('I will be away after all.');
   await page.getByRole('button', { name:'Send rejection' }).click();
-  await expect(assigner.locator('#taskResponses .task-response-card')).toHaveCount(2);
-  await expect(assigner.locator('#taskResponses')).toContainText('My work shift changed.');
-  await expect(assigner.locator('#taskResponses')).toContainText('I will be away after all.');
+  await expect(assigner.locator('#taskResponsesSection')).toHaveCount(0);
 });
 
 test('failed delivery preserves the explanation and leaves the task unchanged for retry', async ({ context, page }) => {

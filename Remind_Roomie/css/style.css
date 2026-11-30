@@ -144,8 +144,8 @@ button {
     padding: 0 4px;
     border: 2px solid #f4f1f1;
     border-radius: 12px;
-    background: #b42318;
-    color: white;
+    background: #d93a3a;
+    color: #ffffff;
     font-size: 11px;
     font-weight: 700;
 }
@@ -569,37 +569,64 @@ button {
 }
 
 .status {
+    --status-bg: #e3f3ec;
+    --status-text: #245c48;
+    --status-border: rgba(49, 108, 86, 0.22);
+    --status-dot: #3f8f72;
+    display: inline-flex;
+    align-items: center;
+    gap: 6px;
     font-size: 11px;
-    background-color: #d5eee2;
-    color: #316c56;
-    padding: 6px 9px;
-    border-radius: 12px;
+    font-weight: 700;
+    letter-spacing: 0.03em;
+    line-height: 1;
+    padding: 5px 10px 5px 8px;
+    border-radius: 999px;
+    border: 1px solid var(--status-border);
+    background-color: var(--status-bg);
+    color: var(--status-text);
+    box-shadow: 0 1px 2px rgba(49, 108, 86, 0.08);
     white-space: nowrap;
 }
 
+/* Gold: waiting on a response (greyed back so it reads less yellow) */
+.status.requested,
 .status.pending {
-    background-color: #E5E4AE;
-    color: #000000;
+    --status-bg: #f4f0e2;
+    --status-text: #5c4f2b;
+    --status-border: #d6c99a;
+    --status-dot: #b8973f;
 }
 
+/* Green (theme): accepted and completed */
 .status.completed {
-    background-color: #C4D8A7;
-    color: #000000;
+    --status-bg: #d3ecdc;
+    --status-text: #1f5a44;
+    --status-border: #9fd0b5;
+    --status-dot: #2e8b64;
 }
 
 .status.accepted {
-    background-color: #c4ded1;
-    color: #000000;
+    --status-bg: #dff1e8;
+    --status-text: #245c48;
+    --status-border: #a9d6bf;
+    --status-dot: #3f8f72;
 }
 
+/* Red: rejected */
 .status.rejected {
-    background-color: #c75959;
-    color: #000000;
+    --status-bg: #fde0e0;
+    --status-text: #a11f1f;
+    --status-border: #eba0a0;
+    --status-dot: #d93a3a;
 }
 
+/* Deeper red: overdue, so it stands apart from rejected */
 .status.overdue {
-    background-color: #FFAFB0;
-    color: #000000;
+    --status-bg: #f9c9c9;
+    --status-text: #7f1414;
+    --status-border: #e06a6a;
+    --status-dot: #b71c1c;
 }
 
 .status.overdue[hidden] {
@@ -666,16 +693,6 @@ button {
 .task-response-reason,
 .task-response-help,
 .task-response-error { grid-column: 1 / -1; }
-.task-response-card {
-    margin: 10px 0;
-    padding: 14px;
-    border: 1px solid #d6ddda;
-    border-radius: 12px;
-    background: white;
-}
-.task-response-card h3 { font-size: 14px; margin-bottom: 8px; }
-.task-response-text { white-space: pre-wrap; overflow-wrap: anywhere; font-size: 14px; }
-.task-response-card .task-due { margin-top: 8px; }
 
 .task-action-button {
     min-height: 32px;
@@ -719,13 +736,7 @@ button {
 }
 
 .task-history .status {
-    display: inline-block;
     margin-top: 10px;
-}
-
-.task-history .status.requested {
-    background-color: #fff0cc;
-    color: #000000;
 }
 
 .task-list-card {
@@ -735,6 +746,22 @@ button {
     background-color: var(--member-card-color, var(--roomie-card-background));
     display: flex;
     align-items: center;
+}
+
+.task-list-card.task-completable {
+    cursor: pointer;
+}
+
+.task-list-avatars.task-avatar-details {
+    padding: 0;
+    border: 0;
+    background: transparent;
+}
+
+.task-list-avatars.task-avatar-details:focus-visible {
+    outline: 2px solid #337c6e;
+    outline-offset: 3px;
+    border-radius: 50%;
 }
 
 .task-list-avatar {
@@ -801,6 +828,30 @@ button {
     display: grid;
     grid-template-columns: repeat(2, minmax(0, 1fr));
     gap: 8px;
+}
+
+.assignee-add-all {
+    grid-column: 1 / -1;
+    justify-self: start;
+    padding: 2px 0;
+    border: 0;
+    background: transparent;
+    color: #17675b;
+    font-size: 13px;
+    font-weight: 700;
+}
+
+.task-assignee-options .assignee-add-all {
+    justify-self: end;
+    padding: 6px 10px;
+    border: 1px solid #17675b;
+    border-radius: 8px;
+    background: #ffffff;
+}
+
+.assignee-add-all:focus-visible {
+    outline: 2px solid #337c6e;
+    outline-offset: 3px;
 }
 
 .task-form-label {
@@ -1920,22 +1971,6 @@ button {
 .family-remove-member {
     flex-shrink: 0;
     border-color: #9c2f2f;
-}
-
-.family-member-actions {
-    display: flex;
-    flex-wrap: wrap;
-    justify-content: flex-end;
-    gap: 6px;
-}
-
-.add-member-trigger.family-remove-trigger {
-    background: #f9eaea;
-    color: #9c2f2f;
-}
-
-#removeMemberPicker[hidden] {
-    display: none;
 }
 
 .cal-danger {

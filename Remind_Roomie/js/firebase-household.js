@@ -182,7 +182,27 @@ export function listenToEvents(householdId, callback, onError) {
   );
 }
 
+function listenToEventRemovals(userId, householdId, callback, onError) {
+  return onSnapshot(collection(db, "users", userId, "eventRemovals"), snapshot => {
+    const eventIds = snapshot.docs
+      .map(item => item.data())
+      .filter(item => item.householdId === householdId && typeof item.eventId === "string")
+      .map(item => item.eventId);
+    callback(eventIds);
+  }, onError);
+}
+
+function isTodayOrFutureDate(value) {
+  if (typeof value !== "string" || !/^\d{4}-\d{2}-\d{2}$/.test(value)) return false;
+  const parsed = new Date(`${value}T00:00:00Z`);
+  if (Number.isNaN(parsed.getTime()) || parsed.toISOString().slice(0, 10) !== value) return false;
+  const now = new Date();
+  const today = new Date(now.getTime() - now.getTimezoneOffset() * 60_000).toISOString().slice(0, 10);
+  return value >= today;
+}
+
 export async function addHouseholdEvent(householdId, event) {
+  if (!isTodayOrFutureDate(event.date)) throw new Error("Choose today or a future date.");
   const eventRef = doc(collection(db, "households", householdId, "events"));
   const { id, ...eventData } = event;
   await setDoc(eventRef, {
@@ -194,7 +214,14 @@ export async function addHouseholdEvent(householdId, event) {
 }
 
 export async function updateHouseholdEvent(householdId, eventId, changes) {
-  await updateDoc(doc(db, "households", householdId, "events", eventId), changes);
+  const eventRef = doc(db, "households", householdId, "events", eventId);
+  if (Object.hasOwn(changes, "date") && !isTodayOrFutureDate(changes.date)) {
+    const snapshot = await getDoc(eventRef);
+    if (!snapshot.exists() || snapshot.data().date !== changes.date) {
+      throw new Error("Choose today or a future date.");
+    }
+  }
+  await updateDoc(eventRef, changes);
 }
 
 export async function deleteHouseholdEvent(householdId, eventId) {
@@ -203,7 +230,20 @@ export async function deleteHouseholdEvent(householdId, eventId) {
 
 // Provide the existing pages a small integration surface instead of replacing their renderers.
 export function createHouseholdCloud(householdId, user, onError, headId) {
-  const cloud = { householdId, headId, user, tasks: [], events: [], members: [], reportError: onError };
+  const eventRemovalStorageKey = `remindRoomieEventRemovals:${householdId}:${user.uid}`;
+  const readRemovedEventIds = () => {
+    const saved = window.localStorage?.getItem(eventRemovalStorageKey);
+    if (!saved) return [];
+    const ids = JSON.parse(saved);
+    if (!Array.isArray(ids) || ids.some(id => typeof id !== "string")) {
+      throw new Error("Saved event removals are invalid.");
+    }
+    return ids;
+  };
+  const cloud = {
+    householdId, headId, user, tasks: [], events: [], tasksLoaded: false, eventsLoaded: false,
+    removedEventIds: readRemovedEventIds(), members: [], reportError: onError
+  };
   cloud.createInvitation = email => createHouseholdInvitation(householdId, email);
   cloud.removeMember = memberId => removeHouseholdMember(householdId, memberId);
   cloud.addTask = (title, assignedTo, dueDate, details) =>
@@ -216,6 +256,37 @@ export function createHouseholdCloud(householdId, user, onError, headId) {
   cloud.deleteTask = taskId => deleteTask(householdId, taskId, user, cloud.members);
   cloud.respondToTask = (taskId, response) => respondToTask(householdId, taskId, user, cloud.members, response);
   cloud.addEvent = event => addHouseholdEvent(householdId, event);
+  cloud.removeSelfFromEvent = async eventId => {
+    let event = cloud.events.find(item => item.id === eventId);
+    if (!event) {
+      const snapshot = await getDoc(doc(db, "households", householdId, "events", eventId));
+      if (!snapshot.exists()) throw new Error("This event is no longer available.");
+      event = snapshot.data();
+    }
+    const attendees = Array.isArray(event.attendees) ? event.attendees : [];
+    const member = cloud.members.find(item => item.id === user.uid);
+    const isAttendee = attendees.some(value =>
+      value === user.uid || value === member?.name || member?.previousNames?.includes(value)
+    );
+    if (!isAttendee && (attendees.length || event.scope === "personal")) {
+      throw new Error("You are not a participant in this event.");
+    }
+    const id = String(eventId);
+    if (cloud.removedEventIds.includes(id)) return;
+    if (event.scope === "personal") {
+      const removedEventIds = readRemovedEventIds();
+      if (!removedEventIds.includes(id)) removedEventIds.push(id);
+      window.localStorage.setItem(eventRemovalStorageKey, JSON.stringify(removedEventIds));
+      cloud.removedEventIds = [...new Set([...cloud.removedEventIds, ...removedEventIds])];
+      return;
+    }
+    await setDoc(doc(db, "users", user.uid, "eventRemovals", id), {
+      householdId,
+      eventId: id,
+      removedAt: serverTimestamp()
+    });
+    cloud.removedEventIds.push(id);
+  };
   cloud.updateEvent = (eventId, changes) => updateHouseholdEvent(householdId, eventId, changes);
   cloud.deleteEvent = eventId => deleteHouseholdEvent(householdId, eventId);
   cloud.updateProfile = changes => updateMyProfile(user, changes);
@@ -369,11 +440,14 @@ export function createHouseholdCloud(householdId, user, onError, headId) {
         _remote: true,
         status: task.status || (task.completed ? "completed" : "requested")
       }));
+      cloud.tasksLoaded = true;
       window.householdData.tasks = cloud.tasks;
       window.dispatchEvent(new CustomEvent("roomie:tasks-updated"));
     }, onError),
     listenToEvents(householdId, events => {
       cloud.events = events;
+      cloud.eventsLoaded = true;
+      cloud.removedEventIds = [...new Set([...cloud.removedEventIds, ...readRemovedEventIds()])];
       window.householdData.calendar.shared = events.map(event => ({
         ...event,
         kind: event.scope === "personal" ? "personal" : "family",
@@ -414,7 +488,11 @@ export function createHouseholdCloud(householdId, user, onError, headId) {
       // Release waiting pages even if the member list fails, so they can show the error
       cloud.markMembersReady();
       onError(error);
-    })
+    }),
+    listenToEventRemovals(user.uid, householdId, eventIds => {
+      cloud.removedEventIds = [...new Set([...eventIds, ...readRemovedEventIds()])];
+      window.dispatchEvent(new CustomEvent("roomie:events-updated"));
+    }, onError)
   ];
   return cloud;
 }

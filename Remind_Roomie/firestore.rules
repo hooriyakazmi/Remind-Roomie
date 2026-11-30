@@ -182,6 +182,30 @@ service cloud.firestore {
           && request.resource.data.importedAt == request.time;
         allow update, delete: if false;
       }
+
+      match /eventRemovals/{eventId} {
+        function eventPath(householdId) {
+          return /databases/$(database)/documents/households/$(householdId)/events/$(eventId);
+        }
+
+        allow read: if signedIn() && request.auth.uid == uid;
+        allow create: if signedIn() && request.auth.uid == uid
+          && request.resource.data.keys().hasOnly(['householdId', 'eventId', 'removedAt'])
+          && request.resource.data.householdId is string
+          && request.resource.data.eventId == eventId
+          && request.resource.data.removedAt == request.time
+          && isMember(request.resource.data.householdId)
+          && exists(eventPath(request.resource.data.householdId))
+          && get(eventPath(request.resource.data.householdId)).data.get('scope', 'shared') == 'shared'
+          && get(eventPath(request.resource.data.householdId)).data.get('attendees', []) is list
+          && (
+            get(eventPath(request.resource.data.householdId)).data.get('attendees', []).size() == 0
+            || get(eventPath(request.resource.data.householdId)).data.get('attendees', [])
+              .hasAny([uid, get(profilePath(uid)).data.displayName]
+                .concat(get(profilePath(uid)).data.get('previousNames', [])))
+          );
+        allow update, delete: if false;
+      }
     }
 
     match /households/{householdId} {
