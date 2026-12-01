@@ -264,14 +264,26 @@ service cloud.firestore {
             && notice.title == before.title;
         }
 
+        function validDeclineNotice(notice) {
+          let path = /databases/$(database)/documents/households/$(householdId)/tasks/$(notice.taskId);
+          let before = get(path).data;
+          let members = before.get('memberIds', []);
+          return before.status == 'requested' && before.get('completed', false) != true
+            && (members is list && members.size() > 0 ? request.auth.uid in members : matchesLegacyAssignee(before))
+            && matchesAssigner(before)
+            && notice.title == before.title;
+        }
+
         allow read: if isMember(householdId) && request.auth.uid == recipientId;
         allow create: if isMember(householdId) && request.auth.uid != recipientId
-          && request.resource.data.keys().hasOnly(['taskId', 'title', 'senderId', 'createdAt', 'read'])
+          && request.resource.data.keys().hasOnly(['taskId', 'title', 'senderId', 'createdAt', 'read', 'type'])
           && request.resource.data.taskId is string
           && request.resource.data.senderId == request.auth.uid
           && request.resource.data.createdAt == request.time
           && request.resource.data.read == false
-          && validCompletionNotice(request.resource.data);
+          && (request.resource.data.get('type', '') == 'task-rejected'
+            ? validDeclineNotice(request.resource.data)
+            : validCompletionNotice(request.resource.data));
         allow update: if isMember(householdId) && request.auth.uid == recipientId
           && request.resource.data.diff(resource.data).affectedKeys().hasOnly(['read'])
           && request.resource.data.read == true;

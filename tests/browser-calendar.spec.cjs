@@ -138,7 +138,7 @@ test('Personal follows guest list even when the creator is excluded', async ({co
   await expect(max.locator('#dayEvents')).not.toContainText('Updated invitation');
 });
 
-test('a participant can remove a shared event from both of their calendar views only', async ({context, page}) => {
+test('a participant can remove a shared event from their personal calendar without removing it from the shared calendar', async ({context, page}) => {
   await backend(context);
   const creator = await context.newPage();
   await open(creator);
@@ -154,12 +154,12 @@ test('a participant can remove a shared event from both of their calendar views 
   await expect(page.locator('#calendarView')).toBeVisible();
   await expect(page.locator('#dayEvents')).not.toContainText('Shared picnic');
   await page.locator('[data-scope="shared"]').click();
-  await expect(page.locator('#dayEvents')).not.toContainText('Shared picnic');
+  await expect(page.locator('#dayEvents')).toContainText('Shared picnic');
 
   await page.reload();
   await expect(page.locator('#dayEvents')).not.toContainText('Shared picnic');
   await page.locator('[data-scope="shared"]').click();
-  await expect(page.locator('#dayEvents')).not.toContainText('Shared picnic');
+  await expect(page.locator('#dayEvents')).toContainText('Shared picnic');
   await creator.locator('[data-scope="shared"]').click();
   await expect(creator.locator('#dayEvents')).toContainText('Shared picnic');
 });

@@ -2,6 +2,12 @@
 document.addEventListener("DOMContentLoaded", async function () {
     window.roomieAppState = "loading";
 
+    // True once you have declined this task, even while others still have to respond
+    function declinedByMe(task) {
+        return Object.values(task.responses || {})
+            .some(item => item?.action === "rejected" && item.senderId === window.roomieCloud?.user?.uid);
+    }
+
     // Start cloud loading after the local controls are ready. Dynamic import also
     // lets us report SDK-loading failures instead of leaving the page inactive.
     try {
@@ -486,7 +492,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                 // Only tasks someone else assigned to you belong in notifications
                 const assigned = sortTasksByDueDate(cloud.tasks.filter(task =>
                     assignedToMe(task) && !isMe(task.assignedById || task.assignedBy) &&
-                    ["accepted", "requested"].includes(task.status)
+                    ["accepted", "requested"].includes(task.status) && !declinedByMe(task)
                 ));
                 reminders.hidden = assigned.length === 0;
                 reminderList.replaceChildren(...assigned.map(task => {
@@ -520,6 +526,8 @@ document.addEventListener("DOMContentLoaded", async function () {
                         text.textContent = `${name} assigned you a task: “${notice.title}”.`;
                     } else if (notice.type === "event") {
                         text.textContent = `${name} invited you to an event: “${notice.title}”.`;
+                    } else if (notice.type === "task-rejected") {
+                        text.textContent = `${name} declined “${notice.title}”.`;
                     } else if (notice.type === "message") {
                         text.textContent = `${name} sent you a message${notice.chatName ? ` in ${notice.chatName}` : ""}: “${notice.text}”.`;
                     } else {
@@ -650,6 +658,8 @@ document.addEventListener("DOMContentLoaded", async function () {
                 })),
                 ...householdData.calendar.shared
                     .filter(event => !event.attendees?.length || event.attendees.some(isMe))
+                    // Events you removed yourself from stay on the shared calendar but not here
+                    .filter(event => !window.roomieCloud.removedEventIds?.includes(String(event.id)))
                     .map(event => ({ ...event, kind: "family" }))
             ];
 
@@ -783,6 +793,7 @@ document.addEventListener("DOMContentLoaded", async function () {
             }
         renderHomeEvents();
         window.addEventListener("roomie:local-events-updated", renderHomeEvents);
+        window.addEventListener("roomie:events-updated", renderHomeEvents);
         window.addEventListener("roomie:members-updated", renderHomeEvents);
 
         function assignedToCurrentUser(task) {
@@ -806,7 +817,9 @@ document.addEventListener("DOMContentLoaded", async function () {
             document.getElementById("progressRing").style.background =
                 `conic-gradient(#357266 ${percentage}%, #ffffff ${percentage}%)`;
             const myTasks = window.roomieCloud.tasks
-                .filter(task => assignedToCurrentUser(task) && ["requested", "accepted"].includes(task.status));
+                .filter(task => assignedToCurrentUser(task) && !declinedByMe(task) &&
+                    (["requested", "accepted"].includes(task.status) ||
+                        (task.status === "rejected" && isMe(task.assignedById || task.assignedBy))));
 
             if (myTasks.length) {
             sortTasksByDueDate(myTasks).forEach(task => {
@@ -1040,17 +1053,21 @@ document.addEventListener("DOMContentLoaded", async function () {
                 ...savedEvents.map(event => event.scope === "shared"
                     ? { ...event, kind: "family", owner: event.addedBy }
                     : { ...event, kind: "personal", owner: meId })
-            ].filter(event => !event._remote ||
-                !window.roomieCloud.removedEventIds?.includes(String(event.id)));
+            ];
+        }
+
+        // "Remove me" only hides an event from your personal calendar; the shared calendar keeps it
+        function removedFromMyCalendar(event) {
+            return event._remote && window.roomieCloud.removedEventIds?.includes(String(event.id));
         }
 
         // Explicit guest lists decide Personal visibility, including for the creator.
         // Older records without a guest list retain their original audience.
         function visibleEvents() {
             const events = allEvents().filter(event => scope === "shared" ||
-                (event.attendees?.length
+                (!removedFromMyCalendar(event) && (event.attendees?.length
                     ? event.attendees.some(isMe)
-                    : event.kind === "personal" ? isMe(event.owner) : true));
+                    : event.kind === "personal" ? isMe(event.owner) : true)));
             if (scope !== "personal" || localStorage.getItem(storageKey("remindRoomieIncludeTasks")) !== "on") {
                 return events;
             }
@@ -2154,8 +2171,16 @@ document.addEventListener("DOMContentLoaded", async function () {
         function allTasks() {
             return sortTasksByDueDate(assignedTasks.map(task => ({
                 ...task,
-                status: task.completed ? "completed" : task.status || "requested"
+                // A decline only shows as rejected for the person who declined; others still see it requested
+                status: task.completed ? "completed"
+                    : declinedByMe(task) && (task.status || "requested") === "requested" ? "rejected"
+                        : task.status || "requested"
             })));
+        }
+
+        // A task you assigned to yourself can be completed before others respond
+        function canCompleteOwnRequest(task) {
+            return ["requested", "rejected"].includes(task.status) && isMe(task.assignedById || task.assignedBy) && isAssignedToCurrentUser(task);
         }
 
         function isAssignedToCurrentUser(task) {
@@ -2207,7 +2232,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                     ...task,
                     ...update,
                     ...(update.status === "completed" ? { completed: true } : {}),
-                    ...(update.status === "accepted" ? { completed: false } : {})
+                    ...(update.status && update.status !== "completed" ? { completed: false } : {})
                 };
                 assignedTasks = assignedTasks.map(item => item.id === task.id ? updatedTask : item);
                 if (showFeedback) {
@@ -2224,7 +2249,7 @@ document.addEventListener("DOMContentLoaded", async function () {
 
         function createTaskSummary(task, options = {}) {
             const canToggleCompletion = options.allowCompletion && isAssignedToCurrentUser(task) &&
-                ["accepted", "completed"].includes(task.status);
+                (["accepted", "completed"].includes(task.status) || canCompleteOwnRequest(task));
             const card = document.createElement("article");
             card.className = `task-list-card roomie-card roomie-task-card roomie-person-card${canToggleCompletion ? " task-completable" : ""}`;
             if (task.status === "completed") {
@@ -2315,7 +2340,7 @@ document.addEventListener("DOMContentLoaded", async function () {
                 checkbox.checked = task.status === "completed";
                 checkbox.setAttribute("aria-label", `Mark ${task.title} as ${task.status === "completed" ? "not complete" : "complete"}`);
                 checkbox.addEventListener("change", () => {
-                    updateTask(task, { status: checkbox.checked ? "completed" : "accepted" });
+                    updateTask(task, { status: checkbox.checked ? "completed" : (task.previousStatus || "accepted") });
                 });
                 card.append(checkbox);
                 card.addEventListener("click", event => {
@@ -2375,15 +2400,21 @@ document.addEventListener("DOMContentLoaded", async function () {
 
             function openResponse(action) {
                 const previous = responseDrafts.get(task.id);
-                responseDrafts.set(task.id, {
+                const draft = {
                     reason: previous?.reason || "",
                     date: previous?.date ?? task.date ?? "",
                     time: previous?.time ?? task.time ?? "",
                     action, error: "", busy: false
-                });
+                };
+                // Accepting sends right away; reject needs an explanation first
+                if (action === "accepted") {
+                    responseDrafts.set(task.id, draft);
+                    sendTaskResponse(task, draft, "");
+                    return;
+                }
+                responseDrafts.set(task.id, draft);
                 renderTasks();
-                const field = action === "accepted" ? "submit" : "reason";
-                document.getElementById(`response-${field}-${task.id}`)?.focus();
+                document.getElementById(`response-reason-${task.id}`)?.focus();
             }
 
             const rescheduleButton = document.createElement("button");
@@ -2395,7 +2426,18 @@ document.addEventListener("DOMContentLoaded", async function () {
 
             card.append(title, assignedBy, due, actions, rescheduleButton);
             const draft = responseDrafts.get(task.id);
-            if (draft) card.append(createResponseForm(task, draft));
+            if (draft?.action === "accepted") {
+                // Accepts are sent automatically, so only a failed send is shown here
+                if (draft.error) {
+                    const error = document.createElement("p");
+                    error.className = "family-message task-response-error";
+                    error.setAttribute("role", "alert");
+                    error.textContent = draft.error;
+                    card.append(error);
+                }
+            } else if (draft) {
+                card.append(createResponseForm(task, draft));
+            }
             makeTaskCardOpenable(card, task);
             return card;
         }
@@ -2403,7 +2445,7 @@ document.addEventListener("DOMContentLoaded", async function () {
         function createResponseForm(task, draft) {
             const form = document.createElement("form");
             form.className = "task-response-form";
-            const accepting = draft.action === "accepted";
+            // Only reject and reschedule use this form; accepting is sent directly
             const rescheduling = draft.action === "rescheduled";
             if (rescheduling) {
                 [["date", "New due date"], ["time", "New due time"]].forEach(([type, text]) => {
@@ -2421,27 +2463,24 @@ document.addEventListener("DOMContentLoaded", async function () {
                 });
             }
 
-            let reason;
-            if (!accepting) {
-                const reasonLabel = document.createElement("label");
-                reasonLabel.className = "task-response-reason";
-                reasonLabel.textContent = rescheduling ? "Why are you rescheduling?" : "Why are you rejecting this task?";
-                reason = document.createElement("textarea");
-                reason.id = `response-reason-${task.id}`;
-                reason.required = true;
-                reason.maxLength = 1000;
-                reason.rows = 3;
-                reason.value = draft.reason;
-                reason.disabled = draft.busy;
-                reason.placeholder = "Explain your reason to the person who assigned this task.";
-                reason.addEventListener("input", () => { draft.reason = reason.value; });
-                reasonLabel.append(reason);
+            const reasonLabel = document.createElement("label");
+            reasonLabel.className = "task-response-reason";
+            reasonLabel.textContent = rescheduling ? "Why are you rescheduling?" : "Why are you rejecting this task?";
+            const reason = document.createElement("textarea");
+            reason.id = `response-reason-${task.id}`;
+            reason.required = true;
+            reason.maxLength = 1000;
+            reason.rows = 3;
+            reason.value = draft.reason;
+            reason.disabled = draft.busy;
+            reason.placeholder = "Explain your reason to the person who assigned this task.";
+            reason.addEventListener("input", () => { draft.reason = reason.value; });
+            reasonLabel.append(reason);
 
-                const help = document.createElement("p");
-                help.className = "form-help task-response-help";
-                help.textContent = `Your explanation will be sent to ${nameOf(task.assignedById || task.assignedBy) || "the person who assigned this task"}.`;
-                form.append(reasonLabel, help);
-            }
+            const help = document.createElement("p");
+            help.className = "form-help task-response-help";
+            help.textContent = `Your explanation will be sent to ${nameOf(task.assignedById || task.assignedBy) || "the person who assigned this task"}.`;
+            form.append(reasonLabel, help);
             const error = document.createElement("p");
             error.className = "family-message task-response-error";
             error.setAttribute("role", "alert");
@@ -2451,8 +2490,7 @@ document.addEventListener("DOMContentLoaded", async function () {
             send.type = "submit";
             send.id = `response-submit-${task.id}`;
             send.className = "task-action-button accept-task";
-            send.textContent = draft.busy ? "Sending…" : rescheduling ? "Save new time"
-                : accepting ? "Send acceptance" : "Send rejection";
+            send.textContent = draft.busy ? "Sending…" : rescheduling ? "Save new time" : "Send rejection";
             send.disabled = draft.busy;
             const cancel = document.createElement("button");
             cancel.type = "button";
@@ -2472,32 +2510,62 @@ document.addEventListener("DOMContentLoaded", async function () {
                     reason.focus();
                     return;
                 }
-                draft.busy = true;
-                draft.error = "";
-                renderTasks();
-                try {
-                    const result = await window.roomieCloud.respondToTask(task.id, {
-                        action: draft.action, reason: explanation,
-                        ...(rescheduling ? { date: draft.date, time: draft.time } : {})
-                    });
-                    responseDrafts.delete(task.id);
-                    loadError = "";
-                    feedback = {
-                        task: { ...task, ...result },
-                        status: draft.action,
-                        recipientId: result.recipientId
-                    };
-                } catch (error) {
-                    console.error("Could not send the task response.", error);
-                    draft.busy = false;
-                    draft.error = (accepting ? "Could not send your acceptance. " : "Could not send your explanation. ") + (error.code === "permission-denied"
-                        ? "Check your household access and try again."
-                        : error.message || "Please try again.");
-                    loadError = draft.error;
-                }
-                renderTasks();
+                await sendTaskResponse(task, draft, explanation);
             });
             return form;
+        }
+
+        // Small popup after accept, reject or reschedule; hides itself after two seconds unless closed sooner
+        let responsePopupTimer = null;
+        function showResponsePopup(message) {
+            clearTimeout(responsePopupTimer);
+            document.getElementById("taskResponsePopup")?.remove();
+            const popup = document.createElement("div");
+            popup.id = "taskResponsePopup";
+            popup.className = "task-response-popup";
+            popup.setAttribute("role", "status");
+            const text = document.createElement("span");
+            text.textContent = message;
+            const close = document.createElement("button");
+            close.type = "button";
+            close.className = "task-response-popup-close";
+            close.setAttribute("aria-label", "Close");
+            close.textContent = "×";
+            const dismiss = () => {
+                clearTimeout(responsePopupTimer);
+                popup.remove();
+            };
+            close.addEventListener("click", dismiss);
+            popup.append(text, close);
+            document.body.append(popup);
+            responsePopupTimer = setTimeout(dismiss, 2000);
+        }
+
+        // Sends accept, reject or reschedule for a task, then shows the result
+        async function sendTaskResponse(task, draft, explanation) {
+            const accepting = draft.action === "accepted";
+            const rescheduling = draft.action === "rescheduled";
+            draft.busy = true;
+            draft.error = "";
+            renderTasks();
+            try {
+                const result = await window.roomieCloud.respondToTask(task.id, {
+                    action: draft.action, reason: explanation,
+                    ...(rescheduling ? { date: draft.date, time: draft.time } : {})
+                });
+                responseDrafts.delete(task.id);
+                loadError = "";
+                const messages = { accepted: "Task accepted!", rescheduled: "Task rescheduled", rejected: "Task declined" };
+                showResponsePopup(messages[draft.action]);
+            } catch (error) {
+                console.error("Could not send the task response.", error);
+                draft.busy = false;
+                draft.error = (accepting ? "Could not send your acceptance. " : "Could not send your explanation. ") + (error.code === "permission-denied"
+                    ? "Check your household access and try again."
+                    : error.message || "Please try again.");
+                loadError = draft.error;
+            }
+            renderTasks();
         }
 
         function openTask(id) {
@@ -2594,13 +2662,13 @@ document.addEventListener("DOMContentLoaded", async function () {
                 taskDetailCard.append(editButton);
             }
 
-            if (isAssignedToCurrentUser(task) && ["accepted", "completed"].includes(normalizedStatus)) {
+            if (isAssignedToCurrentUser(task) && (["accepted", "completed"].includes(normalizedStatus) || canCompleteOwnRequest(task))) {
                 const completionButton = document.createElement("button");
                 completionButton.type = "button";
                 completionButton.className = "task-action-button accept-task task-detail-completion";
                 completionButton.textContent = normalizedStatus === "completed" ? "Mark as incomplete" : "Mark as complete";
                 completionButton.addEventListener("click", () => {
-                    updateTask(task, { status: normalizedStatus === "completed" ? "accepted" : "completed" });
+                    updateTask(task, { status: normalizedStatus === "completed" ? (task.previousStatus || "accepted") : "completed" });
                 });
                 taskDetailCard.append(completionButton);
             }
@@ -2670,10 +2738,12 @@ document.addEventListener("DOMContentLoaded", async function () {
             // Only requests from someone else appear here; self-assigned tasks don't need a response
             const requests = activeTasks.filter(task =>
                 task.status === "requested" && isAssignedToCurrentUser(task) &&
-                !isMe(task.assignedById || task.assignedBy)
+                !isMe(task.assignedById || task.assignedBy) && !declinedByMe(task)
             );
+            // Tasks you assigned to yourself stay in your list until they're done, even if others decline them
             const mine = activeTasks.filter(task =>
-                isAssignedToCurrentUser(task) && ["accepted", "completed"].includes(task.status)
+                isAssignedToCurrentUser(task) && (["accepted", "completed"].includes(task.status) ||
+                    (["requested", "rejected"].includes(task.status) && isMe(task.assignedById || task.assignedBy)))
             );
 
             taskRequestsSection.hidden = requests.length === 0 && !loadError;

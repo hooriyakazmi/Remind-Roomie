@@ -51,7 +51,7 @@ export async function updateTask(householdId, taskId, changes) {
     {
       ...changes,
       ...(changes.status === "completed" ? { completed: true } : {}),
-      ...(changes.status === "accepted" ? { completed: false } : {})
+      ...(changes.status && changes.status !== "completed" ? { completed: false } : {})
     }
   );
 }
@@ -82,6 +82,14 @@ export function taskCreatorId(task, members) {
   return task.assignedById || findTaskMember(members, task.assignedBy)?.id;
 }
 
+function taskAssigneeIds(task, members) {
+  if (task.memberIds?.length) return task.memberIds;
+  const names = Array.isArray(task.assignedTo) ? task.assignedTo
+    : String(task.assignedTo || "").split(",").map(name => name.trim());
+  if (names.includes("Household")) return members.map(member => member.id);
+  return [...new Set(names.map(name => findTaskMember(members, name)?.id).filter(Boolean))];
+}
+
 function taskIsAssignedTo(task, uid, members) {
   if (task.memberIds?.length) return task.memberIds.includes(uid);
   const names = Array.isArray(task.assignedTo) ? task.assignedTo
@@ -98,10 +106,12 @@ export async function completeTask(householdId, taskId, user, members) {
     if (!snapshot.exists()) throw new Error("This task no longer exists.");
     const task = snapshot.data();
     if (task.completed === true || task.status === "completed") return;
-    if (task.status !== "accepted" || !taskIsAssignedTo(task, user.uid, members)) {
+    // You can finish a task you assigned to yourself while others still have to respond
+    const ownRequest = ["requested", "rejected"].includes(task.status) && taskCreatorId(task, members) === user.uid;
+    if ((task.status !== "accepted" && !ownRequest) || !taskIsAssignedTo(task, user.uid, members)) {
       throw new Error("Only an assignee can complete an accepted task.");
     }
-    const changes = { status: "completed", completed: true };
+    const changes = { status: "completed", completed: true, previousStatus: task.status };
     const recipientId = taskCreatorId(task, members);
     if (recipientId && recipientId !== user.uid) {
       changes.completionNoticeId = notificationId;
@@ -211,8 +221,18 @@ export async function respondToTask(householdId, taskId, user, members, response
       date: response.action === "rescheduled" ? response.date : previousDate,
       time: response.action === "rescheduled" ? response.time || "" : previousTime
     };
+    // A task sent to several people is only rejected once every assignee has declined it
+    const previousDeclines = Object.values(task.responses || {})
+      .filter(item => item?.action === "rejected").map(item => item.senderId);
+    if (response.action === "rejected" && previousDeclines.includes(user.uid)) {
+      throw new Error("You already declined this task.");
+    }
+    const declinedIds = new Set([...previousDeclines, user.uid]);
+    // If the assignees can't be identified, don't guess that everyone has declined
+    const assigneeIds = taskAssigneeIds(task, members);
+    const everyoneDeclined = assigneeIds.length > 0 && assigneeIds.every(id => declinedIds.has(id));
     const changes = response.action === "rejected"
-      ? { status: "rejected", completed: false }
+      ? (everyoneDeclined ? { status: "rejected", completed: false } : {})
       : response.action === "accepted"
         ? { status: "accepted", completed: false }
         : { date: note.date, dueDate: note.date, time: note.time, dueTime: note.time };
@@ -221,6 +241,17 @@ export async function respondToTask(householdId, taskId, user, members, response
       assignedById: recipientId,
       [`responses.${responseId}`]: note
     });
+    if (response.action === "rejected") {
+      // Tell the sender about every decline, even while others still have to respond
+      transaction.set(doc(db, "households", householdId, "notificationInboxes", recipientId, "items", crypto.randomUUID()), {
+        taskId,
+        title: task.title,
+        senderId: user.uid,
+        type: "task-rejected",
+        createdAt: serverTimestamp(),
+        read: false
+      });
+    }
     return { ...note, ...changes, responseId };
   });
 }

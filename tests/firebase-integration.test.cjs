@@ -290,6 +290,47 @@ test('accepting a task without an explanation records the response and updates t
   assert.equal(fake.writes.length, 1);
 });
 
+test('a decline by one of several assignees keeps the task requested until everyone declines', async () => {
+  const fake = mockFirestore();
+  fake.stored.set('households/home/tasks/one', {
+    title: 'Dishes', memberIds: ['alice', 'carol'], assignedById: 'bob',
+    date: '2030-03-10', time: '10:00', status: 'requested'
+  });
+  fake.stored.set('users/bob', { householdId: 'home' });
+  let ids = 0;
+  const api = await loadModule('firebase-tasks.js', fake.sdk, {
+    crypto: { randomUUID: () => `id-${++ids}` }
+  });
+  await api.respondToTask('home', 'one', { uid: 'alice' }, [], { action: 'rejected', reason: 'Away.' });
+  let saved = fake.stored.get('households/home/tasks/one');
+  assert.equal(saved.status, 'requested');
+  assert.equal(saved.responses['id-1'].action, 'rejected');
+  assert.equal(fake.stored.get('households/home/notificationInboxes/bob/items/id-2').type, 'task-rejected');
+
+  await api.respondToTask('home', 'one', { uid: 'carol' }, [], { action: 'rejected', reason: 'Busy.' });
+  saved = fake.stored.get('households/home/tasks/one');
+  assert.equal(saved.status, 'rejected');
+});
+
+test('a decline by one person in a whole-family task does not reject it for everyone', async () => {
+  const fake = mockFirestore();
+  fake.stored.set('households/home/tasks/one', {
+    title: 'Dishes', memberIds: ['alice', 'carol', 'dave', 'erin'], assignedById: 'bob',
+    date: '2030-03-10', time: '10:00', status: 'requested'
+  });
+  fake.stored.set('households/home/tasks/two', {
+    title: 'Bins', assignedTo: 'Household', assignedById: 'bob',
+    date: '2030-03-10', time: '10:00', status: 'requested'
+  });
+  fake.stored.set('users/bob', { householdId: 'home' });
+  const members = ['alice', 'bob', 'carol', 'dave', 'erin'].map(id => ({ id, name: id }));
+  const api = await loadModule('firebase-tasks.js', fake.sdk, { crypto: { randomUUID: () => 'x' } });
+  await api.respondToTask('home', 'one', { uid: 'carol' }, members, { action: 'rejected', reason: 'Away.' });
+  await api.respondToTask('home', 'two', { uid: 'carol' }, members, { action: 'rejected', reason: 'Away.' });
+  assert.equal(fake.stored.get('households/home/tasks/one').status, 'requested');
+  assert.equal(fake.stored.get('households/home/tasks/two').status, 'requested');
+});
+
 test('household subscriptions update existing page data and can all unsubscribe', async () => {
   const fake = mockFirestore();
   const events = [];
@@ -462,10 +503,7 @@ test('task page renders one card per cloud task and recognizes UID assignees', a
   const request = page.elements.get('taskRequests').children[0];
   const accept = request.children[3].children[0];
   await accept.listeners.click();
-  const form = page.elements.get('taskRequests').children[0].children.at(-1);
-  assert.equal(form.className, 'task-response-form');
-  assert.equal(form.querySelectorAll('*').some(child => child.tag === 'textarea'), false);
-  assert.ok(form.children.some(child => child.textContent === 'Send acceptance'));
+  assert.equal(page.elements.get('taskRequests').children[0].children.some(child => child.className === 'task-response-form'), false);
 });
 
 test('task details can complete an accepted task assigned to the current user', async () => {

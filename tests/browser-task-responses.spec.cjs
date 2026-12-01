@@ -232,7 +232,7 @@ test('the creator can edit and delete an unfinished task assigned to another mem
   await expect(page.locator('#allTasks')).not.toContainText('Clear the dishes');
 });
 
-test('accepting sends a confirmation without an explanation', async ({ context, page }) => {
+test('accepting sends automatically without an explanation or a send button', async ({ context, page }) => {
   const backend = await taskBackend(context);
   const assigner = await context.newPage();
   await openTaskPage(assigner, 'alice');
@@ -240,12 +240,11 @@ test('accepting sends a confirmation without an explanation', async ({ context, 
   await page.getByRole('button', { name:'Reject', exact:true }).click();
   await page.getByLabel('Why are you rejecting this task?').fill('Draft from another action.');
   await page.getByRole('button', { name:'Accept', exact:true }).click();
-  await expect(page.locator('.task-response-form textarea')).toHaveCount(0);
-  const send = page.getByRole('button', { name:'Send acceptance' });
-  await expect(send).toBeFocused();
-  await send.click();
-  await expect(page.locator('#taskFeedbackTitle')).toHaveText('Task accepted!');
-  await expect(page.locator('#taskFeedbackMessage')).toContainText('sent to Alice');
+  await expect(page.locator('.task-response-form')).toHaveCount(0);
+  await expect(page.getByRole('button', { name:'Send acceptance' })).toHaveCount(0);
+  await expect(page.locator('#taskFeedback')).toBeHidden();
+  await expect(page.locator('#taskResponsePopup')).toContainText('Task accepted!');
+  await expect(page.locator('#taskResponsePopup')).toHaveCount(0, { timeout: 3000 });
   await expect(assigner.locator('#taskResponsesSection')).toHaveCount(0);
   expect(backend.task.responses['response-1'].reason).toBe('');
   expect(backend.task.status).toBe('accepted');
@@ -274,8 +273,7 @@ test('reject requires an explanation and updates the task safely', async ({ cont
   const explanation = 'I am out of town.\n<img src=x onerror=alert(1)>';
   await reason.fill(explanation);
   await page.getByRole('button', { name:'Send rejection' }).click();
-  await expect(page.locator('#taskFeedbackTitle')).toHaveText('Task declined');
-  await expect(page.locator('#taskFeedbackMessage')).toContainText('sent to Alice');
+  await expect(page.locator('#taskResponsePopup')).toContainText('Task declined');
   await expect(assigner.locator('#taskResponsesSection')).toHaveCount(0);
   await expect(other.locator('#taskResponsesSection')).toHaveCount(0);
   expect(backend.task.status).toBe('rejected');
@@ -293,11 +291,10 @@ test('rescheduling sends the explanation and new schedule and retains earlier re
   await page.getByLabel('New due time').fill('14:00');
   await page.getByLabel('Why are you rescheduling?').fill('My work shift changed.');
   await page.getByRole('button', { name:'Save new time' }).click();
-  await expect(page.locator('#taskFeedbackTitle')).toHaveText('Task rescheduled');
+  await expect(page.locator('#taskResponsePopup')).toContainText('Task rescheduled');
   await expect(assigner.locator('#taskResponsesSection')).toHaveCount(0);
   expect(backend.task.status).toBe('requested');
   expect(backend.task.time).toBe('14:00');
-  await page.getByRole('button', { name:'Back to Tasks' }).click();
   await page.getByRole('button', { name:'Reject', exact:true }).click();
   await page.getByLabel('Why are you rejecting this task?').fill('I will be away after all.');
   await page.getByRole('button', { name:'Send rejection' }).click();
@@ -317,7 +314,7 @@ test('failed delivery preserves the explanation and leaves the task unchanged fo
   expect(Object.keys(backend.task.responses)).toHaveLength(0);
   backend.fail = false;
   await page.getByRole('button', { name:'Send rejection' }).click();
-  await expect(page.locator('#taskFeedbackTitle')).toHaveText('Task declined');
+  await expect(page.locator('#taskResponsePopup')).toContainText('Task declined');
   expect(Object.keys(backend.task.responses)).toHaveLength(1);
 });
 
